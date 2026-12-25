@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Bodi: a companion for every screen on your phone">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0a0b1e"/><stop offset="1" stop-color="#1b1240"/></linearGradient>
+    <radialGradient id="blue"><stop offset="0" stop-color="#6c7bff" stop-opacity=".62"/><stop offset="1" stop-color="#6c7bff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="violet"><stop offset="0" stop-color="#b06cff" stop-opacity=".55"/><stop offset="1" stop-color="#b06cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="teal"><stop offset="0" stop-color="#4fd8ff" stop-opacity=".34"/><stop offset="1" stop-color="#4fd8ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="orb" cx=".36" cy=".3" r=".78"><stop offset="0" stop-color="#fff"/><stop offset=".18" stop-color="#bfe9ff"/><stop offset=".62" stop-color="#6c7bff"/><stop offset="1" stop-color="#b06cff"/></radialGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="#2b3f8f"/><stop offset=".5" stop-color="#6a3fa8"/><stop offset="1" stop-color="#d0637f"/></linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".36"/><stop offset="1" stop-color="#fff" stop-opacity=".18"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".85"/><stop offset=".5" stop-color="#fff" stop-opacity=".14"/><stop offset="1" stop-color="#fff" stop-opacity=".45"/></linearGradient>
+    <clipPath id="face"><rect width="236" height="470" rx="34"/></clipPath>
+  </defs>
+  <rect width="1200" height="400" fill="url(#night)"/>
+  <circle cx="940" cy="140" r="360" fill="url(#blue)"/><circle cx="1140" cy="400" r="340" fill="url(#violet)"/><circle cx="120" cy="400" r="320" fill="url(#teal)"/>
+  <g transform="translate(880 28)">
+    <rect x="-8" y="-8" width="252" height="486" rx="42" fill="#05060f" stroke="#fff" stroke-opacity=".22" stroke-width="1.5"/>
+    <g clip-path="url(#face)">
+      <rect width="236" height="470" fill="url(#screen)"/>
+      <circle cx="186" cy="92" r="92" fill="#ffd9a0" opacity=".3"/>
+      <path d="M0 214 Q60 158 118 204 T236 178 V470 H0Z" fill="#1a1140" opacity=".5"/>
+      <path d="M0 262 Q72 214 140 256 T236 236 V470 H0Z" fill="#120b30" opacity=".6"/>
+      <rect x="92" y="12" width="52" height="13" rx="6.5" fill="#05060f"/>
+    </g>
+  </g>
+  <g transform="translate(730 240)">
+    <rect width="322" height="112" rx="28" fill="#1c1a45" opacity=".55"/><rect width="322" height="112" rx="28" fill="url(#glass)" stroke="url(#rim)" stroke-width="1.5"/>
+    <circle cx="44" cy="56" r="34" fill="#8f9bff" opacity=".28"/><circle cx="44" cy="56" r="23" fill="url(#orb)"/>
+    <ellipse cx="38" cy="55" rx="2.6" ry="4.4" fill="#fff"/><ellipse cx="50" cy="55" rx="2.6" ry="4.4" fill="#fff"/>
+    <text x="86" y="48" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="17" fill="#fff" fill-opacity=".78">“Is this true?”</text>
+    <text x="86" y="76" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="20" font-weight="600" fill="#fff">Works, with a catch.</text>
+  </g>
+  <text x="86" y="164" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="100" font-weight="700" letter-spacing="-3" fill="#fff">Bodi</text>
+  <text x="90" y="214" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="27" fill="#d9dcff">A companion for every screen</text>
+  <text x="90" y="248" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="27" fill="#d9dcff">on your phone</text>
+  <rect x="90" y="280" width="92" height="40" rx="20" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".28"/><text x="136.0" y="306" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#fff">Reads</text><rect x="194" y="280" width="100" height="40" rx="20" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".28"/><text x="244.0" y="306" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#fff">Checks</text><rect x="306" y="280" width="134" height="40" rx="20" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".28"/><text x="373.0" y="306" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#fff">Remembers</text><rect x="452" y="280" width="84" height="40" rx="20" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".28"/><text x="494.0" y="306" text-anchor="middle" font-family="-apple-system, 'SF Pro Display', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="18" fill="#fff">Does</text>
+</svg>

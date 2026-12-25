@@ -1,0 +1,72 @@
+<img src="assets/banner.svg" alt="Bodi: a companion for every screen on your phone" width="100%">
+
+# Bodi
+
+A companion for your phone. It reads what's on screen, explains it, checks what's true, and does things for you, by voice.
+
+[![Build](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml/badge.svg)](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml)
+![Android 10+](https://img.shields.io/badge/Android-10%2B-6C7BFF)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-B06CFF)
+
+Phones assume you can see them, read them, and already know how they work. Billions of people can't or don't. Bodi floats over any app as a small drop of light. Tap it and talk.
+
+| Say | What happens |
+|---|---|
+| "Is this true?" | A first impression at once, then an answer with sources |
+| "Save this video" | Bookmarked with a reminder, and researched while you get on with your day |
+| "Is this a scam?" | Checked on the phone, offline |
+| "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
+| "Check on Mum every week" | A nudge when it's been too long, and help with the words |
+| "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
+| "Show me how to send a photo" | Points at each button and waits while *you* press it |
+| Anything else | Works it out, and listens to you while it does |
+
+> **Status: stage 1 of 3, early.** The logic is covered by automated tests. The Android side still needs time on real phones. See the [plan](docs/PLAN.md).
+
+## Fast, because it avoids asking
+
+Most phone agents send a screenshot to a model for every tap. Bodi tries not to ask at all:
+
+1. **Reflexes.** Common requests are understood on the phone, with no model and no network.
+2. **Muscle memory.** A task that worked once is replayed the next time, even with a different name or search.
+3. **Several steps per reply.** For something new, the model plans ahead and each step is checked against the live screen.
+4. **Text, not pictures.** The screen is sent as a short description.
+
+## Safe by construction
+
+- Sending, paying, posting, deleting and calling always need your yes. Silence means no.
+- That check looks at the real button, not at what the model says about it, so a web page can't talk Bodi into anything.
+- Passwords are never read. Banking apps are never sent to a model or operated.
+- "Legit" and "scam" need two independent sources. Without them, the answer is "unproven".
+
+## Try it
+
+1. Download `bodi-debug-apk` from the latest [build](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml), unzip it and install it.
+2. Open Bodi and follow the checklist. If Android greys out the accessibility switch, go to **Settings → Apps → Bodi → ⋮ → Allow restricted settings**.
+3. Add a [Claude](https://platform.claude.com) key, or any OpenAI-style service. Reading, messages, reminders and scam checks work without one.
+
+To build it yourself, with JDK 17+ and the Android SDK:
+
+```sh
+./gradlew :app:installDebug
+./gradlew -PcoreOnly :core:test   # the brain's tests, no Android SDK needed
+```
+
+## How it's put together
+
+```
+core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
+  screen/   turns an app's view tree into words, and finds the same button again
+  reflex/   understands common requests and times
+  agent/    the model loop, learned routes, teaching mode
+  safety/   what may be pressed, what is private
+  claims/   fact-checks, research, scam signs
+  llm/      Claude and OpenAI-style services, streaming
+app/    Android. Screen access, voice, glass overlay, reminders.
+```
+
+[Research](docs/RESEARCH.md) · [Plan](docs/PLAN.md) · [Design](docs/DESIGN.md)
+
+## Privacy
+
+There is no Bodi server. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Sound is turned into text on the phone and forgotten after two minutes.
