@@ -56,7 +56,7 @@ fun Request.allText() = messages.flatMap { it.parts }.joinToString("\n") { (it a
 class FakeBody : Body {
     val said = ArrayList<String>(); val scheduled = ArrayList<Reminder>(); var question: String? = null
     var people = listOf<Contact>(); var whatsapp = true; var watching = false; var research = 0
-    override fun speak(text: String, more: Boolean) { said += text }
+    override fun speak(text: String, more: Boolean) { if (text.isNotEmpty()) said += text }
     override fun status(text: String?) {}
     override fun showQuestion(question: String?, yesNo: Boolean) { if (question != null) this.question = question }
     override fun speakFaster(faster: Boolean) {}

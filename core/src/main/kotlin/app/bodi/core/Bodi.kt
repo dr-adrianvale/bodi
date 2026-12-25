@@ -49,9 +49,36 @@ import java.util.Locale
 
 data class Contact(val name: String, val number: String)
 
+/** Works through saved items in the background, with or without the overlay running. */
+class Researcher(private val store: LifeStore, private val llm: () -> Llm?) {
+    /** Returns the ones that got an answer. */
+    suspend fun run(limit: Int = 3): List<Saved> {
+        val brain = llm() ?: return emptyList()
+        val finished = ArrayList<Saved>()
+        for (item in store.life.toResearch().take(limit)) {
+            val result = runCatching { ClaimChecker(brain).research(item.moment, null) }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            val offline = (result.exceptionOrNull() as? LlmException)?.let { it.cause is java.io.IOException && it.retryable } == true
+            store.update { l ->
+                l.copy(saved = l.saved.map { s ->
+                    if (s.id != item.id) s
+                    // Being offline is not the item's fault.
+                    else result.fold({ s.copy(verdict = it, problem = "") }, { s.copy(attempts = s.attempts + if (offline) 0 else 1, problem = (it as? LlmException)?.spoken ?: "Couldn't check this yet.") })
+                })
+            }
+            if (offline) break
+            store.life.saved.firstOrNull { it.id == item.id && it.verdict != null }?.let { finished += it }
+        }
+        return finished
+    }
+}
+
 /** The parts of the app the brain talks through. */
 interface Body : Pointer {
-    /** Speaks [text] and shows it. [more] means it continues the previous sentence. */
+    /**
+     * Speaks [text] and shows it, interrupting anything being said. With [more] it is added to what is
+     * being said instead, and an empty [text] marks the end of it. May be called from any thread.
+     */
     fun speak(text: String, more: Boolean = false)
     fun status(text: String?)
 
@@ -225,8 +252,9 @@ class Bodi(
         agent = a
         streamed.clear()
         val out = a.run(request, done, coach, context)
+        body.speak("", more = true)
         // A finished answer was already spoken as it streamed in.
-        if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.endsWith(out.spoken)) lastSaid = out.spoken else say(out.spoken)
+        if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.trimEnd().endsWith(out.spoken)) lastSaid = out.spoken else say(out.spoken)
         if (!coach && done.isEmpty()) routes.learn(request, out, phone.screen().packageName)
     }
 
@@ -253,9 +281,10 @@ class Bodi(
             val verdict = async { runCatching { checker.research(m, claim, picture, thorough = false) } }
             body.speak("First impression, before checking: ")
             lastSaid = checker.quickTake(m, claim, picture) { body.speak(it, more = true) }
+            body.speak("", more = true)
             human.status("Looking it up")
-            val v = verdict.await().getOrElse { if (it is CancellationException) throw it; return@coroutineScope say("I couldn't look it up properly, so treat that as a guess.") }
-            say(spoken(v))
+            val v = verdict.await().getOrElse { if (it is CancellationException) throw it; return@coroutineScope add("I couldn't look it up properly, so treat that as a guess.") }
+            add(spoken(v))
         }
     }
 
@@ -280,26 +309,7 @@ class Bodi(
         return "Saved. I'll look into it and remind you ${say(whenAt)}." + if (asked) " I didn't catch the time you wanted, so say it again to change it." else ""
     }
 
-    /** Researches saved items in the background. Returns the ones that got an answer. */
-    suspend fun researchSaved(limit: Int = 3): List<Saved> {
-        val brain = llm() ?: return emptyList()
-        val finished = ArrayList<Saved>()
-        for (item in store.life.toResearch().take(limit)) {
-            val result = runCatching { ClaimChecker(brain).research(item.moment, null) }
-            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
-            val offline = (result.exceptionOrNull() as? LlmException)?.let { it.cause is java.io.IOException && it.retryable } == true
-            store.update { l ->
-                l.copy(saved = l.saved.map { s ->
-                    if (s.id != item.id) s
-                    // Being offline is not the item's fault.
-                    else result.fold({ s.copy(verdict = it, problem = "") }, { s.copy(attempts = s.attempts + if (offline) 0 else 1, problem = (it as? LlmException)?.spoken ?: "Couldn't check this yet.") })
-                })
-            }
-            if (offline) break
-            store.life.saved.firstOrNull { it.id == item.id && it.verdict != null }?.let { finished += it }
-        }
-        return finished
-    }
+    suspend fun researchSaved(limit: Int = 3) = Researcher(store, llm).run(limit)
 
     // ---- People ------------------------------------------------------------------------
 
@@ -400,6 +410,8 @@ class Bodi(
         return "You have ${s.size} saved. " + s.take(3).joinToString(" ") { i -> i.title.take(70).trimEnd('.') + ": " + (i.verdict?.ruling?.spoken ?: "not checked yet") + "." }
     }
 
+    /** Follows on from what is being said, rather than cutting it off. */
+    private fun add(text: String) { lastSaid = text; body.speak("\n\n$text", more = true); body.speak("", more = true) }
     private fun say(text: String) { lastSaid = text; body.speak(text) }
 
     companion object {
