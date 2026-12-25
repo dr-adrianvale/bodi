@@ -1,0 +1,138 @@
+package app.bodi
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Color
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.view.animation.PathInterpolator
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import kotlinx.coroutines.delay
+
+/** Everything Bodi draws over other apps: the orb, the glass card and the teaching spotlight. Main thread only. */
+class Overlay(private val context: Context, private val actions: Actions) {
+    interface Actions { fun orbTapped(); fun stop(); fun answer(yes: Boolean); fun typed(text: String) }
+
+    private val metrics = context.resources.displayMetrics
+    private val d = metrics.density
+    private fun dp(v: Int) = (v * d).toInt()
+
+    private val orb = OrbView(context)
+    private val orbWindow = GlassWindow(context, orb, 32 * d, glass = false) {
+        width = dp(64); height = dp(64); gravity = Gravity.TOP or Gravity.START
+        x = metrics.widthPixels - dp(72); y = metrics.heightPixels * 6 / 10
+        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+    }
+
+    private val status = label(13f, 0xB3FFFFFF.toInt(), medium = true)
+    private val words = label(18f, Color.WHITE).apply { setLineSpacing(0f, 1.18f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
+    private val scroll = object : ScrollView(context) {
+        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((metrics.heightPixels * .3f).toInt(), MeasureSpec.AT_MOST))
+    }.apply { isVerticalScrollBarEnabled = false; addView(words) }
+    private val no = button("No", 0x2EFFFFFF, Color.WHITE) { actions.answer(false) }
+    private val yes = button("Yes", Color.WHITE, 0xFF0A0B10.toInt()) { actions.answer(true) }
+    private val choices = row(no, yes).apply { visibility = View.GONE }
+    private val input = EditText(context).apply {
+        hint = "Type to Bodi"; setTextColor(Color.WHITE); setHintTextColor(0x80FFFFFF.toInt()); textSize = 17f; background = pill(0x1FFFFFFF); setPadding(dp(16), dp(12), dp(16), dp(12))
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; imeOptions = EditorInfo.IME_ACTION_SEND; visibility = View.GONE
+        setOnEditorActionListener { _, _, _ -> text.toString().trim().let { if (it.isNotEmpty()) actions.typed(it) }; text.clear(); showInput(false); true }
+    }
+    private val typeButton = button("Type", 0x1FFFFFFF, Color.WHITE) { showInput(input.visibility != View.VISIBLE) }
+    private val stopButton = button("Stop", 0x1FFFFFFF, Color.WHITE) { actions.stop() }
+    private val controls = row(typeButton, stopButton)
+    private val card = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16))
+        addView(status); addView(scroll, gap(6)); addView(choices, gap(14)); addView(input, gap(12)); addView(controls, gap(14))
+    }
+    private val cardWindow = GlassWindow(context, card, 30 * d, glass = true) {
+        width = minOf(metrics.widthPixels - dp(24), dp(520)); height = WRAP_CONTENT
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(20); windowAnimations = android.R.style.Animation_InputMethod
+    }
+    private val spotlight = SpotlightView(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+    private val spotWindow = GlassWindow(context, spotlight, 0f, glass = false) {
+        width = MATCH_PARENT; height = MATCH_PARENT; flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+    }
+    private var cardShown = false
+
+    init {
+        orb.onTap = actions::orbTapped
+        orb.onHold = { show(); showInput(true) }
+        orb.onDrag = { dx, dy, done -> if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), metrics.heightPixels - dp(96)) } }
+        orbWindow.show()
+    }
+
+    fun mood(m: Mood) { orb.mood = m }
+    fun level(v: Float) { orb.level = v }
+    fun status(t: String?) { status.text = t.orEmpty(); status.visibility = if (t.isNullOrBlank()) View.GONE else View.VISIBLE; if (!t.isNullOrBlank()) show() }
+
+    fun text(t: String, append: Boolean) {
+        if (append) words.append(t) else words.text = t
+        if (words.text.isNotBlank()) { show(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+    }
+
+    fun question(q: String?, yesNo: Boolean) {
+        choices.visibility = if (q != null && yesNo) View.VISIBLE else View.GONE
+        if (q != null) { words.text = q; show() }
+    }
+
+    fun show() { if (!cardShown) { cardShown = true; cardWindow.show() } }
+    fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide() } }
+
+    private fun showInput(on: Boolean) {
+        input.visibility = if (on) View.VISIBLE else View.GONE
+        cardWindow.typing(on)
+        val ime = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        if (on) { input.requestFocus(); input.postDelayed({ ime.showSoftInput(input, 0) }, 120) } else ime.hideSoftInputFromWindow(input.windowToken, 0)
+    }
+
+    fun spotlight(target: RectF?) { spotlight.target = target; if (target != null) spotWindow.show() else spotWindow.hide() }
+
+    /** Lets a touch or screenshot reach the app underneath. */
+    suspend fun aside(photo: Boolean, block: suspend () -> Unit) {
+        val windows = listOf(orbWindow, cardWindow)
+        try {
+            windows.forEach { it.touchable(false); if (photo) it.change { alpha = 0f } }
+            delay(if (photo) 50 else 20)
+            block()
+        } finally {
+            windows.forEach { it.touchable(true); if (photo) it.change { alpha = 1f } }
+        }
+    }
+
+    fun close() = listOf(orbWindow, cardWindow, spotWindow).forEach { it.close() }
+
+    private fun snap() {
+        val from = orbWindow.place.x
+        val to = if (from + dp(32) < metrics.widthPixels / 2) dp(8) else metrics.widthPixels - dp(72)
+        ValueAnimator.ofInt(from, to).apply { duration = 260; interpolator = PathInterpolator(.2f, .9f, .2f, 1f); addUpdateListener { v -> orbWindow.change { x = v.animatedValue as Int } }; start() }
+    }
+
+    private fun label(size: Float, color: Int, medium: Boolean = false) = TextView(context).apply {
+        textSize = size; setTextColor(color); typeface = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+    }
+    private fun pill(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 100 * d }
+    private fun button(t: String, bg: Int, fg: Int, click: () -> Unit) = label(16f, fg, medium = true).apply {
+        text = t; gravity = Gravity.CENTER; minHeight = dp(50); isClickable = true; isFocusable = true
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pill(bg), null); setOnClickListener { click() }
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button" }
+        }
+    }
+    private fun row(a: View, b: View) = LinearLayout(context).apply {
+        addView(a, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+    }
+    private fun gap(top: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) }
+}

@@ -37,7 +37,7 @@ import kotlin.coroutines.resume
 class AndroidPhone(
     private val service: AccessibilityService,
     /** Moves Bodi's own windows out of the way while [block] touches or photographs the screen. */
-    private val outOfTheWay: suspend (block: suspend () -> Unit) -> Unit,
+    private val outOfTheWay: suspend (photo: Boolean, block: suspend () -> Unit) -> Unit,
 ) : Phone {
     private val changes = AtomicInteger()
     @Volatile private var lastChange = 0L
@@ -168,7 +168,7 @@ class AndroidPhone(
     override suspend fun picture(): Picture? {
         if (Build.VERSION.SDK_INT < 30) return null
         var shot: Bitmap? = null
-        outOfTheWay {
+        outOfTheWay(true) {
             shot = suspendCancellableCoroutine { c ->
                 service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
@@ -196,7 +196,7 @@ class AndroidPhone(
 
     private suspend fun gesture(path: Path, ms: Long): Boolean {
         var ok = false
-        outOfTheWay {
+        outOfTheWay(false) {
             ok = suspendCancellableCoroutine { c ->
                 val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
                 val sent = service.dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {

@@ -1,0 +1,174 @@
+package app.bodi
+
+import android.app.Dialog
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.view.ContextThemeWrapper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import kotlin.math.abs
+import kotlin.math.sin
+
+/**
+ * Clear glass: a faint tint, a brighter top edge where light would catch, and a hairline rim.
+ * The blur itself is done by the system compositor on the GPU, so it costs the app nothing.
+ */
+class GlassDrawable(private val radius: Float, private val density: Float, private val blurred: Boolean) : Drawable() {
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val sheen = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
+    private val r = RectF()
+
+    override fun onBoundsChange(b: android.graphics.Rect) {
+        r.set(b)
+        // Text must stay readable over any video, so without blur the tint is stronger.
+        fill.color = if (blurred) Color.argb(120, 16, 18, 26) else Color.argb(224, 18, 20, 28)
+        sheen.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(Color.argb(46, 255, 255, 255), Color.argb(10, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, .35f, 1f), Shader.TileMode.CLAMP)
+        rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(Color.argb(130, 255, 255, 255), Color.argb(28, 255, 255, 255), Color.argb(70, 255, 255, 255)), null, Shader.TileMode.CLAMP)
+    }
+
+    override fun draw(c: Canvas) {
+        c.drawRoundRect(r, radius, radius, fill)
+        c.drawRoundRect(r, radius, radius, sheen)
+        val h = density / 2
+        c.drawRoundRect(r.left + h, r.top + h, r.right - h, r.bottom - h, radius, radius, rim)
+    }
+
+    override fun getOutline(o: Outline) = o.setRoundRect(bounds, radius)
+    override fun setAlpha(a: Int) = Unit
+    override fun setColorFilter(f: ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** A floating window with real background blur. Overlay views alone can't have that, but a dialog window can. */
+class GlassWindow(service: Context, content: View, private val radius: Float, glass: Boolean, setup: WindowManager.LayoutParams.() -> Unit) {
+    private val dialog = Dialog(ContextThemeWrapper(service, R.style.Glass))
+    private val window = dialog.window!!
+
+    init {
+        window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+        window.addFlags(BASE_FLAGS)
+        dialog.setCancelable(false)
+        dialog.setContentView(content)
+        if (glass) {
+            val density = service.resources.displayMetrics.density
+            val wm = service.getSystemService(WindowManager::class.java)
+            fun paint(blur: Boolean) = window.setBackgroundDrawable(GlassDrawable(radius, density, blur))
+            if (Build.VERSION.SDK_INT >= 31) {
+                window.setBackgroundBlurRadius((28 * density).toInt())
+                paint(wm.isCrossWindowBlurEnabled)
+                // Battery saver turns blur off; the tint follows so text stays readable.
+                wm.addCrossWindowBlurEnabledListener { paint(it) }
+            } else paint(false)
+        }
+        window.attributes = window.attributes.apply { dimAmount = 0f; setup() }
+    }
+
+    fun show() { if (!dialog.isShowing) runCatching { dialog.show() } }
+    fun hide() { if (dialog.isShowing) dialog.hide() }
+    fun close() = dialog.dismiss()
+    fun change(block: WindowManager.LayoutParams.() -> Unit) { window.attributes = window.attributes.apply(block) }
+    val place: WindowManager.LayoutParams get() = window.attributes
+
+    fun touchable(on: Boolean) = if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) else window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+    fun typing(on: Boolean) = if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) else window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+
+    private companion object {
+        const val BASE_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+    }
+}
+
+enum class Mood { IDLE, LISTENING, WORKING, SPEAKING }
+
+/** Bodi's face: a drop of light. Still when idle, so it uses no power until spoken to. */
+class OrbView(context: Context) : View(context) {
+    var onTap: () -> Unit = {}
+    var onHold: () -> Unit = {}
+    var onDrag: (dx: Float, dy: Float, done: Boolean) -> Unit = { _, _, _ -> }
+    var mood = Mood.IDLE
+        set(v) { if (field != v) { field = v; stateDescription(v); invalidate() } }
+    var level = 0f
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = resources.displayMetrics.density * 1.5f }
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var smooth = 0f
+    private var downX = 0f; private var downY = 0f; private var dragging = false
+    private val hold = Runnable { dragging = true; performLongClick() }
+
+    init { contentDescription = "Bodi"; isClickable = true; stateDescription(Mood.IDLE) }
+
+    private fun stateDescription(m: Mood) {
+        if (Build.VERSION.SDK_INT >= 30) stateDescription = when (m) { Mood.IDLE -> "Double tap to talk"; Mood.LISTENING -> "Listening"; Mood.WORKING -> "Working"; Mood.SPEAKING -> "Speaking" }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        val r = minOf(w, h) / 2f
+        paint.shader = RadialGradient(w / 2f - r * .28f, h / 2f - r * .34f, r * 1.25f, intArrayOf(Color.WHITE, 0xFFBFE9FF.toInt(), 0xFF6C7BFF.toInt(), 0xFFB06CFF.toInt()), floatArrayOf(0f, .18f, .62f, 1f), Shader.TileMode.CLAMP)
+    }
+
+    override fun onDraw(c: Canvas) {
+        val t = android.os.SystemClock.uptimeMillis() / 1000f
+        smooth += (level - smooth) * .25f
+        val pulse = when (mood) { Mood.IDLE -> 0f; Mood.LISTENING -> smooth; Mood.WORKING -> .35f + .35f * sin(t * 5f); Mood.SPEAKING -> .3f + .3f * abs(sin(t * 7f)) }
+        val r = minOf(width, height) / 2f
+        c.drawCircle(width / 2f, height / 2f, r * (.62f + .08f * pulse), paint)
+        if (mood != Mood.IDLE) {
+            halo.color = Color.argb((90 + 130 * pulse).toInt().coerceIn(0, 255), 200, 220, 255)
+            c.drawCircle(width / 2f, height / 2f, r * (.74f + .2f * pulse), halo)
+            postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; postDelayed(hold, 550) }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.rawX - downX; val dy = e.rawY - downY
+                if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; removeCallbacks(hold) }
+                if (dragging) { onDrag(dx, dy, false); downX = e.rawX; downY = e.rawY }
+            }
+            MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (dragging) onDrag(0f, 0f, true) else performClick() }
+            MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); onDrag(0f, 0f, true) }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); onTap(); return true }
+    override fun performLongClick(): Boolean { onHold(); return true }
+}
+
+/** Dims everything except the one thing to press. Never intercepts touches. */
+class SpotlightView(context: Context) : View(context) {
+    var target: RectF? = null
+        set(v) { field = v; invalidate() }
+    private val d = resources.displayMetrics.density
+    private val shade = Paint().apply { color = Color.argb(120, 0, 0, 0) }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * d; color = 0xFFFFD60A.toInt() }
+    private val path = android.graphics.Path().apply { fillType = android.graphics.Path.FillType.EVEN_ODD }
+
+    override fun onDraw(c: Canvas) {
+        val at = IntArray(2).also(::getLocationOnScreen)
+        val t = RectF(target ?: return).apply { offset(-at[0].toFloat(), -at[1].toFloat()); inset(-8 * d, -8 * d) }
+        path.rewind(); path.addRect(0f, 0f, width.toFloat(), height.toFloat(), android.graphics.Path.Direction.CW); path.addRoundRect(t, 18 * d, 18 * d, android.graphics.Path.Direction.CW)
+        c.drawPath(path, shade)
+        val beat = (sin(android.os.SystemClock.uptimeMillis() / 260.0).toFloat() + 1) * 3 * d
+        t.inset(-beat, -beat)
+        c.drawRoundRect(t, 20 * d, 20 * d, ring)
+        postInvalidateOnAnimation()
+    }
+}

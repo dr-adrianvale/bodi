@@ -1,0 +1,230 @@
+package app.bodi
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings as AndroidSettings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.bodi.core.claims.Ruling
+import app.bodi.core.life.Life
+import app.bodi.core.life.Saved
+
+private val Ink = Color(0xFF0A0B10)
+private val Soft = Color(0xB3FFFFFF)
+private val Accent = Color(0xFF9DB2FF)
+
+class MainActivity : ComponentActivity() {
+    private var refresh by mutableIntStateOf(0)
+    private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
+
+    override fun onCreate(b: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(b)
+        setContent { MaterialTheme(darkColorScheme(primary = Accent, background = Ink, surface = Color(0xFF14161F))) { Home() } }
+    }
+
+    override fun onResume() { super.onResume(); refresh++ }
+
+    private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+
+    @Composable
+    private fun Home() {
+        val app = App.of(this)
+        var life by remember { mutableStateOf(app.store.life) }
+        DisposableEffect(Unit) { val off = app.store.onChange { l: Life -> runOnUiThread { life = l } }; onDispose(off) }
+        var explain by remember { mutableStateOf(false) }
+        var brain by remember { mutableStateOf(false) }
+        refresh // Read so returning from Android's settings redraws the checklist.
+
+        val on = BodiService.running != null
+        val mic = has(Manifest.permission.RECORD_AUDIO)
+        val people = has(Manifest.permission.READ_CONTACTS)
+        val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
+
+        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF252B57), Ink), Offset(300f, 100f), 1500f))) {
+            val inset = WindowInsets.safeDrawing.asPaddingValues()
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, inset.calculateTopPadding() + 28.dp, 20.dp, inset.calculateBottomPadding() + 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                item { Hero(on && mic) }
+                if (!(on && mic && people && notes && app.settings.ready)) item {
+                    Glass {
+                        Heading("Set up")
+                        Todo("Hear you", "Microphone", mic) { ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
+                        Todo("See and use the screen", "Accessibility service", on) { explain = true }
+                        Todo("Think", "Connect Claude or another AI", app.settings.ready) { brain = true }
+                        Todo("Find people to message", "Contacts", people) { ask.launch(arrayOf(Manifest.permission.READ_CONTACTS)) }
+                        Todo("Remind you", "Notifications", notes) { if (Build.VERSION.SDK_INT >= 33) ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
+                    }
+                }
+                item { Glass { Heading("Just say"); TRY.forEach { Text(it, Modifier.padding(vertical = 5.dp), color = Soft, fontSize = 17.sp) } } }
+                if (life.saved.isNotEmpty()) item { Heading("Saved", Modifier.padding(top = 12.dp)) }
+                items(life.saved, key = { it.id }) { s -> SavedCard(s) { app.store.update { l -> l.copy(saved = l.saved.filterNot { it.id == s.id }, reminders = l.reminders.filterNot { it.savedId == s.id }) } } }
+                if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(5).forEach { Line(it.about, android.text.format.DateUtils.getRelativeTimeSpanString(it.at).toString()) } } }
+                if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { Line(it.name, if (it.everyDays == 1) "every day" else "every ${it.everyDays} days") } } }
+                item { TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) } }
+            }
+        }
+        if (explain) Explain { yes -> explain = false; if (yes) startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        if (brain) Brain(app) { brain = false; refresh++ }
+    }
+
+    @Composable
+    private fun Hero(ready: Boolean) = Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(112.dp)) {
+            drawCircle(Brush.radialGradient(listOf(Color(0x556C7BFF), Color.Transparent)), size.minDimension / 2)
+            drawCircle(Brush.radialGradient(0f to Color.White, .18f to Color(0xFFBFE9FF), .62f to Color(0xFF6C7BFF), 1f to Color(0xFFB06CFF), center = Offset(size.width * .4f, size.height * .38f), radius = size.width * .45f), size.minDimension * .34f)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text("Bodi", Modifier.semantics { heading() }, fontSize = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, color = Color.White)
+        Text(if (ready) "Ready. Tap the orb to talk." else "Your companion, on every screen.", color = Soft, fontSize = 17.sp)
+    }
+
+    @Composable
+    private fun SavedCard(s: Saved, remove: () -> Unit) = Glass {
+        val v = s.verdict
+        val tone = when (v?.ruling) { Ruling.LEGIT -> Color(0xFF7BE0A5); Ruling.SCAM -> Color(0xFFFF8A80); null -> Soft; else -> Color(0xFFFFD479) }
+        Text(v?.ruling?.spoken ?: s.problem.ifBlank { "Looking into it" }, color = tone, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(s.title, Modifier.padding(top = 4.dp), color = Color.White, fontSize = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        if (v != null) {
+            Text(v.summary, Modifier.padding(top = 8.dp), color = Soft, fontSize = 16.sp, lineHeight = 23.sp)
+            if (v.catch.isNotBlank()) Text("The catch: ${v.catch}", Modifier.padding(top = 6.dp), color = Soft, fontSize = 16.sp, lineHeight = 23.sp)
+            v.sources.take(4).forEach { src -> TextButton({ open(src.url) }) { Text(src.title.ifBlank { src.url }, color = Accent, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        }
+        Row {
+            if (s.moment.link.isNotBlank()) TextButton({ open(s.moment.link) }) { Text("Open", color = Accent) }
+            TextButton(remove) { Text("Remove", color = Soft) }
+        }
+    }
+
+    private fun open(url: String) { if (url.startsWith("https://") || url.startsWith("http://")) runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+
+    /** Shown before Android's own screen, so the choice is an informed one. */
+    @Composable
+    private fun Explain(done: (Boolean) -> Unit) = AlertDialog(
+        onDismissRequest = { done(false) }, confirmButton = { TextButton({ done(true) }) { Text("I agree, continue") } }, dismissButton = { TextButton({ done(false) }) { Text("Not now") } },
+        title = { Text("Let Bodi see and use your screen?") },
+        text = {
+            Text(
+                "Bodi uses Android's accessibility service to read what's on screen and press things for you.\n\nWhen you ask for something that needs thinking, the words on your screen, and sometimes a picture of it, go to the AI service you choose. " +
+                    "Passwords are never read, and banking apps are never sent. Bodi always asks before sending, paying or deleting.\n\nOn the next screen choose Bodi and turn it on. If it's greyed out: open Android Settings, Apps, Bodi, press the three dots, choose “Allow restricted settings”, then come back.",
+            )
+        },
+    )
+
+    @Composable
+    private fun Brain(app: App, done: () -> Unit) {
+        val s = app.settings
+        var provider by remember { mutableStateOf(s.provider) }
+        var key by remember { mutableStateOf("") }
+        var url by remember { mutableStateOf(s.baseUrl) }
+        var fast by remember { mutableStateOf(s.fastModel) }
+        var deep by remember { mutableStateOf(s.deepModel) }
+        AlertDialog(
+            onDismissRequest = done, title = { Text("Bodi's brain") },
+            confirmButton = {
+                TextButton({
+                    // A key typed for one service must never be sent to another.
+                    if (provider != s.provider || url.trim() != s.baseUrl) s.apiKey = ""
+                    s.provider = provider; s.baseUrl = if (provider == Provider.OTHER) url else ""; s.fastModel = fast; s.deepModel = deep
+                    if (key.isNotBlank()) s.apiKey = key
+                    s.changed(); done()
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(done) { Text("Cancel") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row { Provider.entries.forEach { p -> TextButton({ if (p != provider) { provider = p; fast = ""; deep = "" } }) { Text(p.title, color = if (p == provider) Color.White else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal) } } }
+                    Text(if (provider == Provider.CLAUDE) "Get a key at platform.claude.com." else "Any service with an OpenAI-style address. It can't search the web for you, so Bodi will say when something wasn't looked up.", color = Soft)
+                    if (provider == Provider.OTHER) OutlinedTextField(url, { url = it }, label = { Text("Address (https://…/v1)") }, singleLine = true)
+                    OutlinedTextField(key, { key = it }, label = { Text(if (s.ready && provider == s.provider) "Key (saved)" else "Key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(fast, { fast = it }, label = { Text("Fast model") }, placeholder = { Text(provider.fast) }, singleLine = true)
+                    OutlinedTextField(deep, { deep = it }, label = { Text("Research model") }, placeholder = { Text(provider.deep) }, singleLine = true)
+                }
+            },
+        )
+    }
+
+    private companion object {
+        val TRY = listOf("“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Message Ada saying I'm on my way.”", "“Check on Mum every week.”", "“Read the screen.”", "“Show me how to send a photo.”")
+    }
+}
+
+@Composable
+private fun Glass(content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(28.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(Brush.verticalGradient(listOf(Color(0x24FFFFFF), Color(0x0FFFFFFF))))
+            .border(1.dp, Brush.linearGradient(listOf(Color(0x59FFFFFF), Color(0x14FFFFFF))), shape).padding(20.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun Heading(t: String, m: Modifier = Modifier) = Text(t, m.padding(bottom = 6.dp).semantics { heading() }, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+
+@Composable
+private fun Line(a: String, b: String) = Column(Modifier.padding(vertical = 6.dp)) { Text(a, color = Color.White, fontSize = 17.sp); Text(b, color = Soft, fontSize = 15.sp) }
+
+@Composable
+private fun Todo(title: String, detail: String, done: Boolean, act: () -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = !done, role = Role.Button, onClickLabel = "turn on", onClick = act), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
+    Text(if (done) "On" else "Turn on", if (done) Modifier else Modifier.clip(CircleShape).background(Color.White).padding(14.dp, 7.dp), color = if (done) Color(0xFF7BE0A5) else Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+}
