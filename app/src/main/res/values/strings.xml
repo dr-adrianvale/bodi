@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Bodi</string>
+    <string name="share_label">Save to Bodi</string>
+    <string name="service_summary">Your on-screen companion</string>
+    <string name="service_description">Lets Bodi read the screen to you, answer questions about it, and press things for you when you ask. Bodi reads the screen only while you are talking to it or watching together. It asks before anything is sent, paid for or deleted, and never touches banking apps or passwords.</string>
+</resources>

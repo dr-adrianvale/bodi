@@ -1,0 +1,72 @@
+package app.bodi.core.life
+
+import app.bodi.core.agent.Route
+import app.bodi.core.claims.ClaimVerdict
+import app.bodi.core.claims.Moment
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+@Serializable
+data class Saved(
+    val id: Long, val at: Long, val title: String, val moment: Moment,
+    val verdict: ClaimVerdict? = null, val attempts: Int = 0, val problem: String = "",
+)
+
+@Serializable data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null)
+@Serializable data class Friend(val name: String, val everyDays: Int, val lastContact: Long)
+
+@Serializable
+data class Life(
+    val saved: List<Saved> = emptyList(),
+    val reminders: List<Reminder> = emptyList(),
+    val friends: List<Friend> = emptyList(),
+    val routes: List<Route> = emptyList(),
+) {
+    fun dueFriends(now: Long) = friends.filter { now - it.lastContact >= it.everyDays * DAY }.sortedBy { it.lastContact + it.everyDays * DAY }
+
+    /** Oldest first, and gives up after three failures so one bad item can't use up someone's credit. */
+    fun toResearch() = saved.filter { it.verdict == null && it.attempts < 3 }.sortedBy { it.at }
+
+    companion object { const val DAY = 86_400_000L }
+}
+
+/** Everything Bodi remembers, in one small private file on the phone. */
+class LifeStore(private val file: File) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val listeners = ArrayList<(Life) -> Unit>()
+
+    @Volatile var life: Life = load()
+        private set
+
+    @Synchronized
+    fun update(change: (Life) -> Life): Life {
+        val next = change(life)
+        if (next == life) return life
+        file.parentFile?.mkdirs()
+        // Written beside, then swapped in, so a dead battery can't leave half a file.
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(json.encodeToString(Life.serializer(), next))
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        life = next
+        listeners.toList().forEach { it(next) }
+        return next
+    }
+
+    @Synchronized fun onChange(listener: (Life) -> Unit): () -> Unit { listeners += listener; return { synchronized(this) { listeners -= listener } } }
+
+    /** Unique even when two things are saved in the same millisecond. */
+    @Synchronized
+    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id }).maxOrNull()?.plus(1) ?: 0)
+
+    private fun load(): Life {
+        if (!file.exists()) return Life()
+        return runCatching { json.decodeFromString(Life.serializer(), file.readText()) }.getOrElse {
+            // Keep the unreadable file: it may be all someone's reminders.
+            runCatching { file.copyTo(File(file.path + ".damaged"), overwrite = true) }
+            Life()
+        }
+    }
+}

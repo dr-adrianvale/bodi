@@ -1,0 +1,71 @@
+package app.bodi.core
+
+import app.bodi.core.action.*
+import app.bodi.core.life.Reminder
+import app.bodi.core.llm.*
+import app.bodi.core.screen.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+
+fun node(ref: Int, text: String = "", type: String = "Button", id: String = "", click: Boolean = true, edit: Boolean = false, desc: String = "",
+         hint: String = "", password: Boolean = false, focused: Boolean = false, y: Int = 300 + ref * 100) =
+    UiNode(ref, type, text, desc, hint, id, Bounds(0, y, 1000, y + 90), clickable = click, editable = edit, password = password, focused = focused)
+
+fun screen(pkg: String, vararg nodes: UiNode, app: String = pkg.substringAfterLast('.')) = ScreenSnapshot(pkg, app, nodes = nodes.toList(), width = 1000, height = 2000)
+
+/** A pretend phone: named screens, and rules for what each action leads to. */
+class FakePhone(var now: ScreenSnapshot) : Phone {
+    val log = ArrayList<String>()
+    val onTap = HashMap<String, () -> ScreenSnapshot>()
+    val onOpen = HashMap<String, () -> ScreenSnapshot>()
+    var beforeScreen: (() -> Unit)? = null
+    override suspend fun screen(): ScreenSnapshot { beforeScreen?.invoke(); return now }
+    override suspend fun picture(): Picture? = Picture("aGk=", 1, 1)
+    override suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean {
+        val k = node.spokenLabel.ifBlank { node.shortId }; log += "tap $k"; onTap[k]?.let { now = it() }; return true
+    }
+    override suspend fun longPress(node: UiNode, on: ScreenSnapshot) = true.also { log += "hold ${node.spokenLabel}" }
+    override suspend fun type(node: UiNode, on: ScreenSnapshot, text: String): Boolean {
+        log += "type $text"; now = now.copy(nodes = now.nodes.map { if (it.ref == node.ref) it.copy(text = text) else it }); return true
+    }
+    override suspend fun submit(node: UiNode, on: ScreenSnapshot) = true.also { log += "submit"; onTap["submit"]?.let { now = it() } }
+    override suspend fun scroll(node: UiNode?, on: ScreenSnapshot, direction: Direction) = true.also { log += "scroll $direction" }
+    override suspend fun press(key: SystemKey) = true.also { log += "press $key" }
+    override suspend fun openApp(name: String): Boolean { log += "open $name"; now = (onOpen[name.lowercase()] ?: return false)(); return true }
+    override suspend fun openUrl(url: String): Boolean { log += "url $url"; onOpen["url"]?.let { now = it() }; return true }
+    override suspend fun settle(before: ScreenSnapshot, timeoutMs: Long) = now
+}
+
+class FakeLlm(vararg script: Reply) : Llm {
+    private val queue = ArrayDeque(script.toList())
+    val asked = ArrayList<Request>()
+    override var canSearchWeb = true
+    var onAsk: (() -> Unit)? = null
+    override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
+        asked += request; onAsk?.invoke()
+        return queue.removeFirst().also { if (it.text.isNotEmpty()) onText(it.text) }
+    }
+}
+
+fun text(s: String) = Reply(Message(Role.ASSISTANT, s), Stop.DONE)
+fun call(name: String, json: String, sources: List<Source> = emptyList()) =
+    Reply(Message(Role.ASSISTANT, listOf(Part.ToolCall("id", name, Json.parseToJsonElement(json).jsonObject))), Stop.TOOLS, sources)
+fun act(steps: String) = call("act", """{"steps":[$steps]}""")
+fun Request.allText() = messages.flatMap { it.parts }.joinToString("\n") { (it as? Part.Text)?.text ?: (it as? Part.ToolResult)?.text ?: "" }
+
+class FakeBody : Body {
+    val said = ArrayList<String>(); val scheduled = ArrayList<Reminder>(); var question: String? = null
+    var people = listOf<Contact>(); var whatsapp = true; var watching = false; var research = 0
+    override fun speak(text: String, more: Boolean) { said += text }
+    override fun status(text: String?) {}
+    override fun showQuestion(question: String?, yesNo: Boolean) { if (question != null) this.question = question }
+    override fun speakFaster(faster: Boolean) {}
+    override fun watchWithMe(on: Boolean) { watching = on }
+    override fun schedule(reminder: Reminder) { scheduled += reminder }
+    override fun researchSoon() { research++ }
+    override fun contacts(name: String) = people.filter { name.lowercase() in it.name.lowercase() }
+    override fun hasWhatsApp() = whatsapp
+    override fun pointAt(node: UiNode) { said += "point ${node.spokenLabel}" }
+    override fun say(instruction: String) { said += instruction }
+    override fun clear() {}
+}

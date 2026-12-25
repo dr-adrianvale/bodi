@@ -1,0 +1,172 @@
+package app.bodi.core.reflex
+
+import app.bodi.core.action.Direction
+import app.bodi.core.action.SystemKey
+
+/** Something the user said, understood on the phone itself. */
+sealed interface Intent {
+    data object Stop : Intent
+    data object WhatAreYouDoing : Intent
+    data object Repeat : Intent
+    data object ThatWasWrong : Intent
+    data object ReadScreen : Intent
+    data object WhatCanIDo : Intent
+    data object ScamCheck : Intent
+    data object WhatDidISave : Intent
+    data object WhoToCheckOn : Intent
+    data object Help : Intent
+    data class SpeakFaster(val faster: Boolean) : Intent
+    data class WatchWithMe(val on: Boolean) : Intent
+    data class Press(val key: SystemKey) : Intent
+    data class Scroll(val direction: Direction) : Intent
+    data class OpenApp(val name: String) : Intent
+    data class TapOn(val words: String) : Intent
+    data class FactCheck(val claim: String?) : Intent
+    data class Save(val whenText: String?) : Intent
+    data class Remind(val about: String, val whenText: String) : Intent
+    data class Message(val who: String, val text: String, val app: MessageApp?) : Intent
+    data class CheckOn(val who: String) : Intent
+    data class KeepInTouch(val who: String, val everyDays: Int) : Intent
+    data class Teach(val goal: String) : Intent
+
+    /** Everything else goes to the model. */
+    data class Task(val request: String) : Intent
+}
+
+enum class MessageApp { WHATSAPP, SMS }
+
+/**
+ * Handles common requests in well under a millisecond, with no model and no network.
+ *
+ * It must never be clever. Anything it is not sure about becomes a [Intent.Task]: a wrong reflex is
+ * worse than a slower right answer, so patterns match the whole sentence and compound requests are left alone.
+ */
+object Reflex {
+    private fun rx(p: String) = Regex("^(?:$p)$", RegexOption.IGNORE_CASE)
+
+    private val POLITE = Regex("^(?:(?:hey|hi|ok|okay|hello)[ ,]+bod(?:i|y|ie)|bod(?:i|y|ie)|please|(?:can|could|would|will) you(?: please)?|i want you to|i need you to)[ ,]+", RegexOption.IGNORE_CASE)
+    private val TRAILING = Regex("[ ,]+(?:please|for me|thanks|thank you|bodi)$", RegexOption.IGNORE_CASE)
+    private const val WHEN = "(?:in|at|on|by|tomorrow|tonight|today|next|this|later|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b.*"
+    private const val THIS = "(?:this|that|it|this one|(?:this|that) (?:video|post|page|clip|reel|tiktok|article|story|one))"
+
+    private val STOP = rx("(?:stop|cancel|wait|hold on|never ?mind|quit|abort|enough|shut up|be quiet|stop (?:it|that|now|talking)|cancel (?:it|that)|don'?t do (?:it|that))")
+    private val DOING = rx("(?:what are you (?:doing|up to)(?: now)?|what'?s happening|are you (?:still there|done|finished)(?: yet)?|how'?s it going|status)")
+    private val REPEAT = rx("(?:repeat(?: that)?|say (?:that|it) again|what did you say|pardon|sorry\\??)")
+    private val WRONG = rx("(?:that'?s (?:wrong|not (?:right|it|what i (?:wanted|meant|asked(?: for)?)))|that was wrong|wrong(?: one)?|you did (?:it|that) wrong|that didn'?t work)")
+    private val READ = rx("(?:read (?:the |this |my )?(?:screen|page|this|it)(?: (?:to me|aloud|out loud|out))?|what(?:'?s| is) on (?:the|my|this) screen|describe (?:the|my|this) screen|where am i|what am i looking at)")
+    private val CAN_DO = rx("(?:what can i (?:do|press|tap)(?: here)?|what are my options|i(?:'?m| am) (?:lost|stuck|confused)|what (?:do|should) i (?:do|press)(?: (?:now|here|next))?)")
+    private val SCAM = rx("(?:is (?:this|that|it) (?:a )?(?:scam|fraud|phishing|safe|spam)|(?:check|look) (?:if|whether) (?:this|it) is a scam|can i trust (?:this|them|him|her|it)|scam check)")
+    private val SAVED = rx("(?:what (?:did|have) i saved?|(?:show|read|open|list)(?: me)? (?:my )?(?:saved|bookmarks|saves|saved (?:videos|things|items|posts)))")
+    private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
+    private val HELP = rx("(?:help|help me|what can you do|how do you work)")
+    private val FASTER = rx("(?:speak|talk|go) (?:faster|quicker)")
+    private val SLOWER = rx("(?:speak|talk|go) (?:slower|more slowly|slowly)|slow down")
+    private val WATCH_ON = rx("(?:start )?(?:watch|listen|scroll)(?:ing)? (?:this |along )?with me")
+    private val WATCH_OFF = rx("stop (?:watching|listening)(?: with me)?")
+    private val BACK = rx("(?:go |take me )?back|previous (?:screen|page)")
+    private val HOME = rx("(?:(?:go|take me) (?:to (?:the )?)?)?home(?: ?screen)?")
+    private val RECENTS = rx("(?:show |open )?(?:my )?recent(?:s| apps)|switch apps?")
+    private val NOTIFICATIONS = rx("(?:show |open |check )?(?:my )?notifications")
+    private val SCROLL = rx("(?:scroll|swipe|go|move)(?: the (?:page|screen))? (up|down|left|right)(?: (?:a (?:bit|little)|more|again))?|(next|skip|previous|last) (?:video|one|reel|clip|post)|(scroll|keep scrolling|scroll more|next|skip)")
+    private val OPEN = rx("(?:open|launch|start|go to)(?: up)?(?: the| my)? ([\\p{L}\\p{N}][\\p{L}\\p{N} &+.'-]{0,30}?)(?: app)?")
+    private val TAP = rx("(?:tap|press|click|push|hit|select)(?: on)?(?: the)? (.{1,60}?)(?: button)?")
+    private val FACT = rx("(?:is (?:this|that|it|he|she|what (?:he|she|they)(?:'?s| is|'?re| are) saying) (?:actually |really )?(?:true|real|legit|legitimate|right|correct|accurate)|(?:fact[ -]?check|verify|check)(?: (?:$THIS|if (?:this|that|it)(?:'?s| is) (?:true|real|legit)))?|(?:does|do|did|will) (?:this|that|it) (?:actually |really )?(?:work|happen)|for real|really)")
+    private val FACT_ABOUT = rx("(?:is it (?:actually |really )?true(?: that)?|fact[ -]?check(?: whether| if| that)?) (.{6,300})")
+    private val SAVE = rx("(?:save|bookmark|keep|remember) $THIS(?: for (?:later|me))?(?: and remind me(?: about it)? ($WHEN)| for ($WHEN)| (?:until|till) ($WHEN))?")
+    private val REMIND_TO = rx("remind me (?:to|about|that) (.+?) ($WHEN)")
+    private val REMIND_WHEN = rx("remind me ($WHEN?) (?:to|about|that) (.+)")
+    private val MESSAGE = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms|tell)(?: message)?(?: to)? (.{1,40}?)(?: on (whatsapp|sms))?(?:,? (?:saying|to say|that says|and say|and tell (?:him|her|them)|that)|:) (.{1,1000})")
+    private val CHECK_ON = rx("check (?:up |in )?(?:on|with) (.{1,40}?)")
+    private val TOUCH = rx("(?:remind me to |help me )?(?:check (?:up |in )?(?:on|with)|keep in touch with|stay in touch with|message|call) (.{1,40}?) every (?:(\\d{1,2}|two|three|four|other) )?(day|week|month)s?")
+    private val TEACH = rx("(?:(?:show|teach) me how to|how (?:do|can) i|help me learn to) (.{3,200})")
+
+    /** Two requests in one sentence need planning. */
+    private val COMPOUND = Regex("\\b(?:and then|then|and (?:open|send|tell|message|search|play|find|go|tap|call|turn|set))\\b", RegexOption.IGNORE_CASE)
+    private val PRONOUN = Regex("(?:him|her|them|someone|everyone|everybody|people|this person|that person|my .*(?:list|group)s?)", RegexOption.IGNORE_CASE)
+
+    fun understand(spoken: String): Intent {
+        val full = spoken.trim().replace('’', '\'').replace(Regex("\\s+"), " ").trimEnd('.', '!', '?', ',')
+        var s = full
+        // "Hey Bodi, can you please…" carries no meaning, but may come in several layers.
+        while (true) { val t = POLITE.replaceFirst(s, ""); if (t == s || t.isEmpty()) break; s = t }
+        // A message keeps its own ending: "tell Ada thank you" is about the thank you.
+        MESSAGE.matchEntire(s)?.let { m -> message(m)?.let { return it } }
+        s = TRAILING.replace(s, "").ifEmpty { s }
+
+        fun has(r: Regex) = r.matches(s)
+        when {
+            has(STOP) -> return Intent.Stop
+            has(DOING) -> return Intent.WhatAreYouDoing
+            has(REPEAT) -> return Intent.Repeat
+            has(WRONG) -> return Intent.ThatWasWrong
+            has(READ) -> return Intent.ReadScreen
+            has(CAN_DO) -> return Intent.WhatCanIDo
+            has(SCAM) -> return Intent.ScamCheck
+            has(SAVED) -> return Intent.WhatDidISave
+            has(WHO) -> return Intent.WhoToCheckOn
+            has(HELP) -> return Intent.Help
+            has(FASTER) -> return Intent.SpeakFaster(true)
+            has(SLOWER) -> return Intent.SpeakFaster(false)
+            has(WATCH_ON) -> return Intent.WatchWithMe(true)
+            has(WATCH_OFF) -> return Intent.WatchWithMe(false)
+            has(BACK) -> return Intent.Press(SystemKey.BACK)
+            has(HOME) -> return Intent.Press(SystemKey.HOME)
+            has(RECENTS) -> return Intent.Press(SystemKey.RECENTS)
+            has(NOTIFICATIONS) -> return Intent.Press(SystemKey.NOTIFICATIONS)
+            has(FACT) -> return Intent.FactCheck(null)
+        }
+        SCROLL.matchEntire(s)?.let { m ->
+            val way = m.groupValues[1].lowercase()
+            val item = m.groupValues[2].lowercase()
+            return Intent.Scroll(
+                when {
+                    way.isNotEmpty() -> Direction.valueOf(way.uppercase())
+                    item == "previous" || item == "last" -> Direction.UP
+                    else -> Direction.DOWN
+                },
+            )
+        }
+        SAVE.matchEntire(s)?.let { m -> return Intent.Save(m.groupValues.drop(1).firstOrNull { it.isNotBlank() }) }
+        TOUCH.matchEntire(s)?.let { m ->
+            val n = when (val c = m.groupValues[2].lowercase()) { "" -> 1; "two", "other" -> 2; "three" -> 3; "four" -> 4; else -> c.toInt() }
+            val unit = when (m.groupValues[3].lowercase()) { "day" -> 1; "week" -> 7; else -> 30 }
+            if (n > 0 && !PRONOUN.matches(m.groupValues[1])) return Intent.KeepInTouch(m.groupValues[1].trim(), n * unit)
+        }
+        REMIND_WHEN.matchEntire(s)?.let { m ->
+            if (WhenParser.looksLikeTime(m.groupValues[1])) return Intent.Remind(m.groupValues[2].trim(), m.groupValues[1].trim())
+        }
+        remindTo(s)?.let { return it }
+        TEACH.matchEntire(s)?.let { return Intent.Teach(it.groupValues[1].trim()) }
+        FACT_ABOUT.matchEntire(s)?.let { return Intent.FactCheck(it.groupValues[1].trim()) }
+        if (COMPOUND.containsMatchIn(s)) return Intent.Task(full)
+        CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
+        OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }
+        TAP.matchEntire(s)?.let { return Intent.TapOn(it.groupValues[1].trim()) }
+        return Intent.Task(full)
+    }
+
+    private fun message(m: MatchResult): Intent? {
+        val (verb, who, on, text) = m.destructured
+        val name = who.trim()
+        // "Tell me that…" is a question, and "text my friends" needs thought.
+        if (name.isEmpty() || name.equals("me", true) || PRONOUN.matches(name) || " and " in name) return null
+        val app = when {
+            on.equals("whatsapp", true) || verb.equals("whatsapp", true) -> MessageApp.WHATSAPP
+            on.equals("sms", true) || verb.equals("sms", true) || verb.equals("text", true) -> MessageApp.SMS
+            else -> null
+        }
+        return Intent.Message(name, text.trim(), app)
+    }
+
+    /** The last word that starts a real time wins: "remind me to look in the oven in 20 minutes". */
+    private fun remindTo(s: String): Intent.Remind? {
+        if (!REMIND_TO.matches(s)) return null
+        val body = s.substring(s.indexOf("me ", ignoreCase = true) + 3).replaceFirst(Regex("^(?:to|about|that) ", RegexOption.IGNORE_CASE), "")
+        val words = body.split(' ')
+        for (i in 1 until words.size) {
+            val tail = words.drop(i).joinToString(" ")
+            if (WhenParser.looksLikeTime(tail)) return Intent.Remind(words.take(i).joinToString(" "), tail)
+        }
+        return null
+    }
+}

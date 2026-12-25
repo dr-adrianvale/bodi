@@ -1,0 +1,425 @@
+package app.bodi.core
+
+import app.bodi.core.action.Phone
+import app.bodi.core.action.Step
+import app.bodi.core.action.StepRunner
+import app.bodi.core.action.Target
+import app.bodi.core.agent.Agent
+import app.bodi.core.agent.CoachPhone
+import app.bodi.core.agent.Ending
+import app.bodi.core.agent.Human
+import app.bodi.core.agent.Pointer
+import app.bodi.core.agent.Reminders
+import app.bodi.core.agent.Routes
+import app.bodi.core.assist.Narrator
+import app.bodi.core.claims.ClaimChecker
+import app.bodi.core.claims.Moment
+import app.bodi.core.claims.Moments
+import app.bodi.core.claims.ScamSigns
+import app.bodi.core.life.Friend
+import app.bodi.core.life.LifeStore
+import app.bodi.core.life.Reminder
+import app.bodi.core.life.Saved
+import app.bodi.core.llm.Llm
+import app.bodi.core.llm.LlmException
+import app.bodi.core.reflex.Intent
+import app.bodi.core.reflex.MessageApp
+import app.bodi.core.reflex.Reflex
+import app.bodi.core.reflex.WhenParser
+import app.bodi.core.safety.Conversation
+import app.bodi.core.safety.PrivateApps
+import app.bodi.core.safety.RiskGate
+import app.bodi.core.screen.ScreenSnapshot
+import app.bodi.core.screen.ScreenWriter
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+data class Contact(val name: String, val number: String)
+
+/** The parts of the app the brain talks through. */
+interface Body : Pointer {
+    /** Speaks [text] and shows it. [more] means it continues the previous sentence. */
+    fun speak(text: String, more: Boolean = false)
+    fun status(text: String?)
+
+    /** Shows a yes/no card; speech and touch both answer through [Bodi]. */
+    fun showQuestion(question: String?, yesNo: Boolean = false)
+    fun speakFaster(faster: Boolean)
+    fun watchWithMe(on: Boolean)
+    fun schedule(reminder: Reminder)
+    fun researchSoon()
+    fun contacts(name: String): List<Contact>
+    fun hasWhatsApp(): Boolean
+}
+
+/**
+ * Bodi's front door: takes what the user said and gets it done.
+ *
+ * One task runs at a time, but listening never stops. While a task is running, new words are an
+ * answer to a question, a "stop", a quick local request, or a change of plan for the task itself.
+ */
+class Bodi(
+    private val scope: CoroutineScope,
+    private val phone: Phone,
+    private val body: Body,
+    private val store: LifeStore,
+    /** Null until the user has set up an AI service. Everything on-device works without one. */
+    private val llm: () -> Llm?,
+    private val privateApps: PrivateApps = PrivateApps(),
+    val moments: Moments = Moments(),
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val zone: () -> ZoneId = ZoneId::systemDefault,
+) {
+    private class Pending(val yesNo: Boolean, val answer: CompletableDeferred<String?>)
+
+    private val gate = RiskGate(privateApps)
+    private val writer = ScreenWriter()
+    private val routes = Routes(store.life.routes) { r -> store.update { it.copy(routes = r) } }
+    private var task: Job? = null
+    @Volatile private var agent: Agent? = null
+    @Volatile private var pending: Pending? = null
+    @Volatile private var doing = ""
+    @Volatile private var lastSaid = ""
+
+    val busy get() = task?.isActive == true
+
+    private val human = object : Human {
+        override suspend fun approve(question: String, warning: String?): Boolean =
+            isYes(wait(listOfNotNull(warning, question).joinToString(" "), yesNo = true).orEmpty())
+        override suspend fun ask(question: String) = wait(question, yesNo = false)
+        override fun hear(textChunk: String) { streamed.append(textChunk); body.speak(textChunk, more = true) }
+        override fun status(text: String) { doing = text; body.status(text) }
+    }
+    private val streamed = StringBuilder()
+
+    private suspend fun wait(question: String, yesNo: Boolean): String? {
+        val p = Pending(yesNo, CompletableDeferred())
+        pending = p
+        try {
+            body.showQuestion(question, yesNo)
+            say(question)
+            return withTimeoutOrNull(60_000) { p.answer.await() }
+        } finally {
+            pending = null
+            body.showQuestion(null)
+        }
+    }
+
+    /** The Yes and No buttons. */
+    fun answer(yes: Boolean) { pending?.takeIf { it.yesNo }?.answer?.complete(if (yes) "yes" else "no") }
+
+    fun stop(quietly: Boolean = false) {
+        val was = busy
+        task?.cancel()
+        pending?.answer?.complete(null)
+        body.clear(); body.status(null); body.speak("")
+        if (!quietly) say(if (was) "Stopped." else "Okay.")
+    }
+
+    /** Everything the user says or types comes in here. */
+    fun hear(words: String) {
+        val said = words.trim().ifEmpty { return }
+        val intent = Reflex.understand(said)
+
+        pending?.let { p ->
+            if (p.yesNo) {
+                // Only a clear yes is a yes. Anything unclear is asked again; silence means no.
+                when { isYes(said) -> p.answer.complete("yes"); isNo(said) || intent == Intent.Stop -> p.answer.complete("no"); else -> say("Please say yes or no.") }
+                return
+            }
+            if (intent == Intent.Stop) return stop()
+            p.answer.complete(said)
+            return
+        }
+
+        when (intent) {
+            Intent.Stop -> return stop()
+            Intent.WhatAreYouDoing -> return say(if (busy) doing.ifBlank { "Working on it" } + "." else "Nothing right now. What would you like?")
+            Intent.Repeat -> return say(lastSaid.ifBlank { "I haven't said anything yet." })
+            is Intent.SpeakFaster -> { body.speakFaster(intent.faster); return say(if (intent.faster) "Okay, faster." else "Okay, slower.") }
+            is Intent.WatchWithMe -> return body.watchWithMe(intent.on)
+            is Intent.Remind -> return remindMe(intent)
+            is Intent.KeepInTouch -> return keepInTouch(intent)
+            Intent.WhatDidISave -> return say(savedSummary())
+            Intent.WhoToCheckOn -> return say(friendSummary())
+            Intent.Help -> return say(HELP)
+            else -> Unit
+        }
+        if (busy) agent?.let { return it.interject(said) }
+        start(said, intent)
+    }
+
+    private fun start(said: String, intent: Intent) {
+        task?.cancel()
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                handle(said, intent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LlmException) {
+                say(e.spoken)
+            } catch (_: Exception) {
+                say("Something went wrong, so I've stopped.")
+            } finally {
+                agent = null; doing = ""
+                body.status(null)
+            }
+        }
+        task = job
+        job.start()
+    }
+
+    private suspend fun handle(said: String, intent: Intent) {
+        when (intent) {
+            Intent.ReadScreen -> say(Narrator.read(phone.screen()))
+            Intent.WhatCanIDo -> say(Narrator.options(phone.screen()))
+            Intent.ScamCheck -> say(ScamSigns.spoken(ScamSigns.check(phone.screen().allText + "\n" + moments.recentSpeech(clock()))))
+            Intent.ThatWasWrong -> say(if (routes.forgetLast()) "Sorry. I won't do it that way again. Tell me what you wanted." else "Sorry about that. Tell me what you wanted.")
+            is Intent.Press -> if (!phone.press(intent.key)) say("That didn't work.")
+            is Intent.Scroll -> if (!phone.scroll(null, phone.screen(), intent.direction)) say("It won't move any further.")
+            is Intent.OpenApp -> if (phone.openApp(intent.name)) say("${intent.name}.") else work(said)
+            is Intent.TapOn -> tapOn(said, intent.words)
+            is Intent.FactCheck -> factCheck(intent.claim)
+            is Intent.Save -> save(intent.whenText)
+            is Intent.Message -> message(said, intent.who, intent.text, intent.app)
+            is Intent.CheckOn -> checkOn(said, intent.who)
+            is Intent.Teach -> work(intent.goal, coach = true)
+            else -> work(said)
+        }
+    }
+
+    private suspend fun tapOn(said: String, words: String) {
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(words))), phone.screen(), said)
+        when {
+            r.declined -> say("Okay, I've left it.")
+            r.stopped?.contains("refused") == true -> say(r.stopped.substringAfter("refused: "))
+            r.stopped != null -> work(said)
+        }
+    }
+
+    private suspend fun work(request: String, coach: Boolean = false, context: String = "") {
+        human.status("Thinking")
+        val done = if (coach) emptyList() else routes.match(request)?.let { (route, values) ->
+            val replay = routes.replay(route, values, request, phone, gate, human)
+            if (replay.declined) return say("Okay, I've left it.")
+            if (replay.finished) return say(replay.spoken)
+            replay.done
+        }.orEmpty()
+
+        val brain = llm() ?: return say(NO_KEY)
+        val hands = if (coach) CoachPhone(phone, body) else phone
+        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer)
+        agent = a
+        streamed.clear()
+        val out = a.run(request, done, coach, context)
+        // A finished answer was already spoken as it streamed in.
+        if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.endsWith(out.spoken)) lastSaid = out.spoken else say(out.spoken)
+        if (!coach && done.isEmpty()) routes.learn(request, out, phone.screen().packageName)
+    }
+
+    /** When teaching, the user presses the button themselves, and that is their yes. */
+    private val coachHuman = object : Human by human { override suspend fun approve(question: String, warning: String?) = true }
+
+    // ---- Watching together -------------------------------------------------------------
+
+    private suspend fun moment(): Moment? {
+        val s = phone.screen()
+        if (privateApps.isPrivate(s.packageName)) { say("${s.appName} is private, so I don't look at it."); return null }
+        val captions = moments.recentCaptions(clock())
+        return Moment(s.appName, writer.write(s), (captions + "\n" + moments.recentSpeech(clock())).trim(), URL.find(s.allText)?.value.orEmpty())
+    }
+
+    private suspend fun factCheck(claim: String?) {
+        val m = moment() ?: return
+        val brain = llm() ?: return say("${ScamSigns.spoken(ScamSigns.check(m.screenText + "\n" + m.heard))} To check facts online I need an AI key. $ASK_KEY")
+        human.status("Checking")
+        val picture = if (phone.screen().nodes.any { it.password }) null else phone.picture()
+        val checker = ClaimChecker(brain)
+        coroutineScope {
+            // Both start together, so the real answer is already on its way during the first impression.
+            val verdict = async { runCatching { checker.research(m, claim, picture, thorough = false) } }
+            body.speak("First impression, before checking: ")
+            lastSaid = checker.quickTake(m, claim, picture) { body.speak(it, more = true) }
+            human.status("Looking it up")
+            val v = verdict.await().getOrElse { if (it is CancellationException) throw it; return@coroutineScope say("I couldn't look it up properly, so treat that as a guess.") }
+            say(spoken(v))
+        }
+    }
+
+    private suspend fun save(whenText: String?) {
+        val m = moment() ?: return
+        say(keep(m, whenText))
+    }
+
+    /** Also used when a link is shared to Bodi from another app. Returns what to tell the user. */
+    fun keep(m: Moment, whenText: String?): String {
+        val now = clock()
+        val title = m.screenText.lineSequence().drop(1).map { it.trimStart('-', '#', ' ') }
+            .filter { !it.startsWith("[") && it.length > 12 }.maxByOrNull { it.length.coerceAtMost(90) }?.take(90) ?: m.link.ifBlank { "Something from ${m.app}" }
+        val item = Saved(store.newId(now), now, title, m)
+        store.update { it.copy(saved = listOf(item) + it.saved) }
+        body.researchSoon()
+        val at = whenText?.let { WhenParser.parse(it, local(now)) }
+        val asked = whenText != null && at == null
+        // No time given still gets a nudge: a bookmark nobody returns to is no use.
+        val whenAt = at ?: local(now).plusDays(1)
+        addReminder("Go back to: $title", whenAt, item.id)
+        return "Saved. I'll look into it and remind you ${say(whenAt)}." + if (asked) " I didn't catch the time you wanted, so say it again to change it." else ""
+    }
+
+    /** Researches saved items in the background. Returns the ones that got an answer. */
+    suspend fun researchSaved(limit: Int = 3): List<Saved> {
+        val brain = llm() ?: return emptyList()
+        val finished = ArrayList<Saved>()
+        for (item in store.life.toResearch().take(limit)) {
+            val result = runCatching { ClaimChecker(brain).research(item.moment, null) }
+            result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            val offline = (result.exceptionOrNull() as? LlmException)?.let { it.cause is java.io.IOException && it.retryable } == true
+            store.update { l ->
+                l.copy(saved = l.saved.map { s ->
+                    if (s.id != item.id) s
+                    // Being offline is not the item's fault.
+                    else result.fold({ s.copy(verdict = it, problem = "") }, { s.copy(attempts = s.attempts + if (offline) 0 else 1, problem = (it as? LlmException)?.spoken ?: "Couldn't check this yet.") })
+                })
+            }
+            if (offline) break
+            store.life.saved.firstOrNull { it.id == item.id && it.verdict != null }?.let { finished += it }
+        }
+        return finished
+    }
+
+    // ---- People ------------------------------------------------------------------------
+
+    private suspend fun message(said: String, who: String, text: String, app: MessageApp?) {
+        val contact = choose(who) ?: return
+        val whatsapp = app == MessageApp.WHATSAPP || (app == null && body.hasWhatsApp())
+        if (whatsapp && !body.hasWhatsApp()) return say("WhatsApp isn't on this phone. I can send a text message instead if you say text $who.")
+        val number = contact.number.filter { it.isDigit() || it == '+' }
+        val encoded = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+        human.status("Writing to ${contact.name}")
+        val before = phone.screen()
+        // Opens the right chat with the words filled in. Nothing is sent until the button is pressed.
+        val opened = phone.openUrl(if (whatsapp) "whatsapp://send?phone=${number.trimStart('+')}&text=$encoded" else "smsto:$number?body=$encoded")
+        if (!opened) return say("I couldn't open the chat.")
+        val chat = phone.settle(before, 5000).let { if (Conversation.draft(it) == null) phone.settle(it, 3000) else it }
+        if (Conversation.draft(chat)?.trim() != text.trim()) return say("The chat didn't open the way I expected, so I haven't sent anything.")
+        val button = if (whatsapp) Target.Id("com.whatsapp:id/send") else Target.Words("send")
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(button)), chat, "$said ${contact.name}")
+        when {
+            r.declined -> say("Okay, not sent. It's still in the box if you want to change it.")
+            r.stopped != null -> say("It's written and ready, but I couldn't press send. You can press it.")
+            else -> {
+                val now = clock()
+                store.update { l -> l.copy(friends = l.friends.map { if (it.name.equals(contact.name, true) || it.name.equals(who, true)) it.copy(lastContact = now) else it }) }
+                say("Sent to ${contact.name}.")
+            }
+        }
+    }
+
+    private suspend fun checkOn(said: String, who: String) {
+        val name = if (THIS_PERSON.matches(who)) Conversation.recipient(phone.screen()) ?: return say("Who should I check on?") else who
+        val first = name.substringBefore(' ')
+        val text = human.ask("What should I say to $first? Or say, you choose.") ?: return say("Okay, another time.")
+        if (Reflex.understand(text) == Intent.Stop) return say("Okay.")
+        message("$said $name", name, if (YOU_CHOOSE.containsMatchIn(text)) "Hey $first, just checking in. How are you doing?" else text, null)
+    }
+
+    private suspend fun choose(who: String): Contact? {
+        val found = body.contacts(who).distinctBy { c -> c.number.filter { it.isDigit() }.takeLast(9) }
+        if (found.isEmpty()) { say("I can't find $who in your contacts."); return null }
+        found.singleOrNull()?.let { return it }
+        val names = found.take(4).map { it.name }
+        if (names.distinct().size == 1) {
+            val end = human.ask("${names[0]} has ${found.size} numbers. Which one? They end in ${found.take(4).joinToString(", ") { it.number.filter(Char::isDigit).takeLast(2) }}.")?.filter { it.isDigit() }
+            return found.filter { !end.isNullOrEmpty() && it.number.filter(Char::isDigit).endsWith(end) }.singleOrNull().also { if (it == null) say("I'm not sure which, so I haven't sent anything.") }
+        }
+        val pick = human.ask("Which one: ${names.joinToString(", ")}?")?.lowercase()
+        val match = found.filter { pick != null && it.name.equals(pick, true) }.ifEmpty { found.filter { pick != null && pick.length > 1 && pick in it.name.lowercase() } }
+        return match.singleOrNull().also { if (it == null) say("I'm not sure which, so I haven't sent anything.") }
+    }
+
+    private fun keepInTouch(i: Intent.KeepInTouch) {
+        val now = clock()
+        store.update { l -> l.copy(friends = l.friends.filterNot { it.name.equals(i.who, true) } + Friend(i.who, i.everyDays, now)) }
+        say("Okay. I'll nudge you to check on ${i.who} every ${if (i.everyDays == 1) "day" else "${i.everyDays} days"}.")
+    }
+
+    private fun friendSummary(): String {
+        val due = store.life.dueFriends(clock())
+        return when {
+            store.life.friends.isEmpty() -> "Nobody yet. You can say: check on Mum every week."
+            due.isEmpty() -> "You're all caught up."
+            else -> "It's been a while since you spoke to ${due.take(3).joinToString(", ") { it.name }}. Say check on ${due[0].name}, and I'll help."
+        }
+    }
+
+    // ---- Reminders ---------------------------------------------------------------------
+
+    private fun remindMe(i: Intent.Remind) = say(setReminder(i.about, i.whenText)?.let { "Okay, I'll remind you $it." } ?: "I didn't catch when. Try: remind me to ${i.about} tomorrow at nine.")
+
+    private fun setReminder(about: String, whenText: String): String? {
+        val at = WhenParser.parse(whenText, local(clock())) ?: return null
+        addReminder(about, at, null)
+        return say(at)
+    }
+
+    private fun addReminder(about: String, at: LocalDateTime, savedId: Long?) {
+        val r = Reminder(store.newId(clock()), at.atZone(zone()).toInstant().toEpochMilli(), about, savedId)
+        store.update { it.copy(reminders = it.reminders + r) }
+        body.schedule(r)
+    }
+
+    private fun say(t: LocalDateTime): String {
+        val today = local(clock()).toLocalDate()
+        val time = t.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+        return when (t.toLocalDate()) {
+            today -> "today at $time"
+            today.plusDays(1) -> "tomorrow at $time"
+            else -> t.format(DateTimeFormatter.ofPattern("EEEE d MMMM 'at' h:mm a", Locale.ENGLISH)).let { "on $it" }
+        }
+    }
+
+    private fun local(ms: Long) = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone())
+
+    private fun savedSummary(): String {
+        val s = store.life.saved
+        if (s.isEmpty()) return "Nothing saved yet. While you're watching something, say save this."
+        return "You have ${s.size} saved. " + s.take(3).joinToString(" ") { i -> i.title.take(70).trimEnd('.') + ": " + (i.verdict?.ruling?.spoken ?: "not checked yet") + "." }
+    }
+
+    private fun say(text: String) { lastSaid = text; body.speak(text) }
+
+    companion object {
+        private val YES = Regex("^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|send(?: it)?|confirm(?:ed)?|please do|correct|absolutely|s[ií]|oui|ja|sim)(?:[ ,]+(?:please|bodi|go ahead|do it|send it|sure))*$", RegexOption.IGNORE_CASE)
+        private val NO = Regex("^(?:no|nope|nah|don'?t|do not|cancel|stop|never ?mind|not now|wait|non|nein|n[aã]o)\\b.*$", RegexOption.IGNORE_CASE)
+        internal fun isYes(s: String) = YES.matches(s.trim().trimEnd('.', '!'))
+        internal fun isNo(s: String) = NO.matches(s.trim())
+        private val YOU_CHOOSE = Regex("\\b(?:you (?:choose|decide|pick)|anything|whatever|up to you)\\b", RegexOption.IGNORE_CASE)
+        private val THIS_PERSON = Regex("(?:this|that) person|him|her|them", RegexOption.IGNORE_CASE)
+        private val URL = Regex("https?://[^\\s\"<>]+")
+        private const val ASK_KEY = "You can add one in Bodi's settings."
+        private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, read the screen, send messages, set reminders and check for scams."
+        private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. Save this. Message Ada saying I'm on my way. " +
+            "Remind me to call Mum tomorrow at nine. Or, show me how to, and I'll teach you. Say stop at any time."
+
+        fun spoken(v: app.bodi.core.claims.ClaimVerdict) = buildString {
+            append(v.ruling.spoken).append(". ").append(v.summary.trim())
+            if (v.catch.isNotBlank() && v.catch.take(30) !in v.summary) append(" The catch: ").append(v.catch.trim())
+            if (!v.checkedLive) append(" I couldn't look this up online, so it's only what the model already knew.")
+            else if (v.sources.isNotEmpty()) append(" I used ${v.sources.size} source${if (v.sources.size == 1) "" else "s"}.")
+        }
+    }
+}

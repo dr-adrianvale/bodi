@@ -1,0 +1,86 @@
+package app.bodi.core.agent
+
+import app.bodi.core.action.Direction
+import app.bodi.core.action.Step
+import app.bodi.core.action.SystemKey
+import app.bodi.core.action.Target
+import app.bodi.core.llm.ClaudeLlm
+import app.bodi.core.llm.ToolSpec
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.longOrNull
+
+internal fun schema(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
+
+object Tools {
+    val ACT = ToolSpec(
+        "act",
+        "Operate the phone. Give every step you are already sure of in one call; they run in order and stop at the first surprise. " +
+            "Returns what happened and the new screen.",
+        schema(
+            """{"type":"object","additionalProperties":false,"required":["steps"],"properties":{
+            "steps":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["do"],"properties":{
+              "do":{"type":"string","enum":["tap","long_press","type","scroll","back","home","recents","notifications","quick_settings","open_app","open_url","wait"]},
+              "ref":{"type":"integer","description":"The [number] of an item on the screen shown last"},
+              "words":{"type":"string","description":"Instead of ref: exact words on an item that will appear after an earlier step"},
+              "text":{"type":"string","description":"For type: the full text the field should hold"},
+              "submit":{"type":"boolean","description":"For type: press enter or search afterwards"},
+              "direction":{"type":"string","enum":["up","down","left","right"],"description":"For scroll: which way to look for more"},
+              "app":{"type":"string","description":"For open_app: the app's name"},
+              "url":{"type":"string","description":"For open_url"},
+              "ms":{"type":"integer","description":"For wait"}}}}}}""",
+        ),
+    )
+    val LOOK = ToolSpec(
+        "look", "See a picture of the screen. Slower, so use it only when the text does not tell you enough: photos, video, maps, unlabelled icons.",
+        schema("""{"type":"object","additionalProperties":false,"properties":{}}"""),
+    )
+    val ASK = ToolSpec(
+        "ask_user", "Ask the user one short question and wait for the answer. Only for something you cannot find out yourself.",
+        schema("""{"type":"object","additionalProperties":false,"required":["question"],"properties":{"question":{"type":"string"}}}"""),
+    )
+    val REMIND = ToolSpec(
+        "remind", "Set a reminder.",
+        schema("""{"type":"object","additionalProperties":false,"required":["about","when"],"properties":{"about":{"type":"string"},"when":{"type":"string","description":"In the user's words, for example: tomorrow at 9am"}}}"""),
+    )
+    val ALL = listOf(ACT, LOOK, ASK, REMIND)
+
+    class BadInput(message: String) : Exception(message)
+
+    /** Checked strictly: model output is never trusted to have the right shape. */
+    fun steps(input: JsonObject): List<Step> {
+        input.str(ClaudeLlm.INVALID)?.let { throw BadInput("the arguments were not valid JSON") }
+        val list = input["steps"] as? JsonArray ?: throw BadInput("steps is missing")
+        if (list.isEmpty() || list.size > 8) throw BadInput("give 1 to 8 steps")
+        return list.mapIndexed { i, e -> step(e as? JsonObject ?: throw BadInput("step ${i + 1} is not an object"), i + 1) }
+    }
+
+    private fun step(o: JsonObject, n: Int): Step {
+        fun target(): Target? = o.int("ref")?.let { Target.Ref(it) } ?: o.str("words")?.takeIf { it.isNotBlank() }?.let { Target.Words(it) }
+        fun need(what: String): Nothing = throw BadInput("step $n needs $what")
+        return when (val kind = o.str("do")) {
+            "tap" -> Step.Tap(target() ?: need("ref or words"))
+            "long_press" -> Step.LongPress(target() ?: need("ref or words"))
+            "type" -> Step.Type(target(), o.str("text") ?: need("text"), (o["submit"] as? JsonPrimitive)?.booleanOrNull ?: false)
+            "scroll" -> Step.Scroll(Direction.entries.firstOrNull { it.name.equals(o.str("direction"), true) } ?: need("direction"), target())
+            "back" -> Step.Press(SystemKey.BACK)
+            "home" -> Step.Press(SystemKey.HOME)
+            "recents" -> Step.Press(SystemKey.RECENTS)
+            "notifications" -> Step.Press(SystemKey.NOTIFICATIONS)
+            "quick_settings" -> Step.Press(SystemKey.QUICK_SETTINGS)
+            "open_app" -> Step.OpenApp(o.str("app")?.takeIf { it.isNotBlank() } ?: need("app"))
+            "open_url" -> Step.OpenUrl(o.str("url")?.takeIf { it.isNotBlank() } ?: need("url"))
+            "wait" -> Step.Wait((o["ms"] as? JsonPrimitive)?.longOrNull ?: 500)
+            else -> throw BadInput("step $n: unknown action $kind")
+        }
+    }
+
+    internal fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+    internal fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+}
