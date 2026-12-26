@@ -1,6 +1,7 @@
 package app.bodi
 
 import android.Manifest
+import android.app.AlarmManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -33,8 +34,10 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -80,7 +84,11 @@ class MainActivity : ComponentActivity() {
         setContent { MaterialTheme(darkColorScheme(primary = Accent, background = Ink, surface = Color(0xFF14161F))) { Home() } }
     }
 
-    override fun onResume() { super.onResume(); refresh++ }
+    override fun onResume() {
+        super.onResume(); refresh++
+        // Exact timing may just have been allowed, or taken away, which cancels alarms.
+        App.of(this).store.life.reminders.forEach { Alarms.set(this, it) }
+    }
 
     private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -98,11 +106,13 @@ class MainActivity : ComponentActivity() {
         val people = has(Manifest.permission.READ_CONTACTS)
         val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
 
+        val onTime = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF252B57), Ink), Offset(300f, 100f), 1500f))) {
             val inset = WindowInsets.safeDrawing.asPaddingValues()
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, inset.calculateTopPadding() + 28.dp, 20.dp, inset.calculateBottomPadding() + 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item { Hero(on && mic) }
-                if (!(on && mic && people && notes && app.settings.ready)) item {
+                if (!(on && mic && people && notes && onTime && app.settings.ready)) item {
                     Glass {
                         Heading("Set up")
                         Todo("Hear you", "Microphone", mic) { ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
@@ -110,13 +120,17 @@ class MainActivity : ComponentActivity() {
                         Todo("Think", "Connect Claude or another AI", app.settings.ready) { brain = true }
                         Todo("Find people to message", "Contacts", people) { ask.launch(arrayOf(Manifest.permission.READ_CONTACTS)) }
                         Todo("Remind you", "Notifications", notes) { if (Build.VERSION.SDK_INT >= 33) ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
+                        Todo("Remind you on time", "Alarms and reminders", onTime) { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }
                     }
                 }
                 item { Glass { Heading("Just say"); TRY.forEach { Text(it, Modifier.padding(vertical = 5.dp), color = Soft, fontSize = 17.sp) } } }
                 if (life.saved.isNotEmpty()) item { Heading("Saved", Modifier.padding(top = 12.dp)) }
                 items(life.saved, key = { it.id }) { s -> SavedCard(s) { app.store.update { l -> l.copy(saved = l.saved.filterNot { it.id == s.id }, reminders = l.reminders.filterNot { it.savedId == s.id }) } } }
-                if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(5).forEach { Line(it.about, android.text.format.DateUtils.getRelativeTimeSpanString(it.at).toString()) } } }
-                if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { Line(it.name, if (it.everyDays == 1) "every day" else "every ${it.everyDays} days") } } }
+                if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(20).forEach { r ->
+                    val time = android.text.format.DateUtils.getRelativeDateTimeString(this@MainActivity, r.at, 60_000, 172_800_000, 0).toString()
+                    Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }
+                } } }
+                if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { f -> Line(f.name, if (f.everyDays == 1) "every day" else "every ${f.everyDays} days") { app.store.update { l -> l.copy(friends = l.friends - f) } } } } }
                 item { TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) } }
             }
         }
@@ -163,6 +177,7 @@ class MainActivity : ComponentActivity() {
             Text(
                 "Bodi uses Android's accessibility service to read what's on screen and press things for you.\n\nWhen you ask for something that needs thinking, the words on your screen, and sometimes a picture of it, go to the AI service you choose. " +
                     "Passwords are never read, and banking apps are never sent. Bodi always asks before sending, paying or deleting.\n\nOn the next screen choose Bodi and turn it on. If it's greyed out: open Android Settings, Apps, Bodi, press the three dots, choose “Allow restricted settings”, then come back.",
+                Modifier.verticalScroll(rememberScrollState()),
             )
         },
     )
@@ -188,7 +203,7 @@ class MainActivity : ComponentActivity() {
             },
             dismissButton = { TextButton(done) { Text("Cancel") } },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row { Provider.entries.forEach { p -> TextButton({ if (p != provider) { provider = p; fast = ""; deep = "" } }) { Text(p.title, color = if (p == provider) Color.White else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal) } } }
                     Text(if (provider == Provider.CLAUDE) "Get a key at platform.claude.com." else "Any service with an OpenAI-style address. It can't search the web for you, so Bodi will say when something wasn't looked up.", color = Soft)
                     if (provider == Provider.OTHER) OutlinedTextField(url, { url = it }, label = { Text("Address (https://…/v1)") }, singleLine = true)
@@ -219,7 +234,10 @@ private fun Glass(content: @Composable ColumnScope.() -> Unit) {
 private fun Heading(t: String, m: Modifier = Modifier) = Text(t, m.padding(bottom = 6.dp).semantics { heading() }, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-private fun Line(a: String, b: String) = Column(Modifier.padding(vertical = 6.dp)) { Text(a, color = Color.White, fontSize = 17.sp); Text(b, color = Soft, fontSize = 15.sp) }
+private fun Line(a: String, b: String, remove: () -> Unit) = Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) { Text(a, color = Color.White, fontSize = 17.sp); Text(b, color = Soft, fontSize = 15.sp) }
+    TextButton(remove, Modifier.semantics { contentDescription = "Remove $a" }) { Text("Remove", color = Soft) }
+}
 
 @Composable
 private fun Todo(title: String, detail: String, done: Boolean, act: () -> Unit) = Row(

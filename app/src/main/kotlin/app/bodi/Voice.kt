@@ -24,6 +24,10 @@ class Voice(private val context: Context, private val events: Events) {
     private var recognizer: SpeechRecognizer? = null
     private var onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     private var ready = false
+    /** This phone's speech engine is missing or broken. Everything is still shown on the card. */
+    private var mute = false
+    private var hiccups = 0
+    val canListen get() = onDevice || SpeechRecognizer.isRecognitionAvailable(context)
     private val waiting = ArrayList<String>()
     private val buffer = StringBuilder()
     private var turn = 0
@@ -34,7 +38,7 @@ class Voice(private val context: Context, private val events: Events) {
     private val tts: TextToSpeech = TextToSpeech(context) { status ->
         main.post {
             ready = status == TextToSpeech.SUCCESS
-            if (ready) { setUp(); waiting.toList().also { waiting.clear() }.forEach(::utter) } else { waiting.clear(); events.onSpoken() }
+            if (ready) { setUp(); waiting.toList().also { waiting.clear() }.forEach(::utter) } else { mute = true; waiting.clear(); events.onSpoken() }
         }
     }
 
@@ -73,31 +77,37 @@ class Voice(private val context: Context, private val events: Events) {
     private fun utter(s: String) {
         if (s.isEmpty()) return
         stopListening()
+        if (mute) { main.post { events.onSpoken() }; return }
         if (!ready) { waiting += s; return }
-        spokenId++
-        s.chunked(TextToSpeech.getMaxSpeechInputLength() - 1).forEach { tts.speak(it, TextToSpeech.QUEUE_ADD, null, "$spokenId") }
+        s.chunked(TextToSpeech.getMaxSpeechInputLength() - 1).forEach {
+            val id = "${++spokenId}"
+            // The engine never calls back about something it refused to say.
+            if (tts.speak(it, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) finished(id)
+        }
     }
 
     fun listen() {
         if (listening) return
-        if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(context)) return events.onProblem("This phone has no speech recognition. Hold the orb to type instead.")
+        if (!canListen) return events.onProblem("This phone has no speech recognition. Hold the orb to type instead.")
         listening = true
         val mine = ++turn
         val r = recognizer ?: (if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
             private fun end(then: () -> Unit) { if (mine == turn && listening) { listening = false; events.onLevel(0f); then() } }
-            override fun onResults(b: Bundle) = end { words(b)?.let(events::onWords) ?: events.onNothingHeard() }
+            override fun onResults(b: Bundle) = end { hiccups = 0; words(b)?.let(events::onWords) ?: events.onNothingHeard() }
             override fun onPartialResults(b: Bundle) { if (mine == turn) words(b)?.let(events::onPartial) }
             override fun onRmsChanged(db: Float) { if (mine == turn) events.onLevel(((db + 2) / 12).coerceIn(0f, 1f)) }
             override fun onError(code: Int) = end {
                 when (code) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> events.onNothingHeard()
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> events.onProblem("I need permission to use the microphone. Open Bodi to turn it on.")
-                    else -> {
+                    // Only this means the phone can't do it alone. Speech then goes to the phone's usual recogniser.
+                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                         reset()
-                        // The language may not be downloaded for on-device use; the standard recogniser covers it.
                         if (onDevice) { onDevice = false; listen() } else events.onNothingHeard()
                     }
+                    // Busy, or its service restarted: usually fine a moment later.
+                    else -> { reset(); if (++hiccups <= 2) main.postDelayed({ if (mine == turn) listen() }, 300) else { hiccups = 0; events.onNothingHeard() } }
                 }
             }
             override fun onReadyForSpeech(b: Bundle?) = Unit
@@ -112,7 +122,7 @@ class Voice(private val context: Context, private val events: Events) {
         )
     }
 
-    fun stopListening() { if (listening) { listening = false; turn++; recognizer?.cancel(); events.onLevel(0f) } }
+    fun stopListening() { turn++; if (listening) { listening = false; recognizer?.cancel(); events.onLevel(0f) } }
     private fun reset() { recognizer?.destroy(); recognizer = null }
     fun close() { stopListening(); reset(); tts.shutdown() }
 

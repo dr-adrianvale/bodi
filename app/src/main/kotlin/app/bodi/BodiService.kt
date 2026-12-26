@@ -6,7 +6,11 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.RectF
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -40,12 +44,17 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private var talking = false
     private var silences = 0
     private var asking = false
+    private var askingYesNo = false
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
+    private var hasFocus = false
     @Volatile private var watching = false
 
     private val shortcut = object : AccessibilityButtonController.AccessibilityButtonCallback() {
         override fun onClicked(c: AccessibilityButtonController) = orbTapped()
     }
-    private val tidy = Runnable { if (!talking && voice?.speaking != true && bodi?.busy != true) overlay?.hide() }
+    private val tidy = Runnable { if (!talking && voice?.speaking != true && bodi?.busy != true && overlay?.typing != true) overlay?.hide() }
 
     override fun onServiceConnected() {
         val app = App.of(this)
@@ -58,22 +67,26 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
 
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
-        if (e.packageName == packageName) return
+        // Window changes with no package are mostly Bodi's own overlay.
+        val from = e.packageName?.toString() ?: return
+        if (from == packageName) return
         phone?.onChange()
         if (!watching || e.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
-        val pkg = e.packageName?.toString() ?: return
-        if (privateApps.isPrivate(pkg)) return
+        if (privateApps.isPrivate(from)) return
         val source = e.source ?: return
         // Never what someone is typing.
         if (source.isEditable || source.isPassword) return
-        source.text?.toString()?.takeIf { it.length > 3 }?.let { moments.caption(pkg, it, System.currentTimeMillis()) }
+        source.text?.toString()?.takeIf { it.length > 3 }?.let { moments.caption(from, it, System.currentTimeMillis()) }
     }
+
+    override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); overlay?.refit() }
 
     override fun onInterrupt() { voice?.hush() }
 
     override fun onDestroy() {
         running = null
         accessibilityButtonController.unregisterAccessibilityButtonCallback(shortcut)
+        quiet(false)
         scope.cancel(); voice?.close(); overlay?.close()
         super.onDestroy()
     }
@@ -90,9 +103,26 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         }
     }
 
-    private fun startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return onProblem("I need permission to use the microphone. Open Bodi to turn it on.")
+    private fun startListening(tries: Int = 0) {
+        if (!micAllowed()) return onProblem("I need permission to use the microphone. Open Bodi to turn it on.")
+        val alone = quiet(true)
+        // Someone in a video saying "okay" must never count as the user's yes. The buttons still work.
+        if (askingYesNo && (!alone || audio.isMusicActive)) {
+            if (tries < 4) main.postDelayed({ if (askingYesNo && voice?.speaking != true && voice?.listening != true) startListening(tries + 1) }, 300)
+            else overlay?.status("Something else is playing, so tap Yes or No")
+            return
+        }
+        ListenService.pause(true)
         voice?.listen(); mood()
+    }
+
+    private fun micAllowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    /** Asks whatever is playing to pause while Bodi listens or speaks, and lets it carry on afterwards. */
+    private fun quiet(on: Boolean): Boolean {
+        if (on && !hasFocus) hasFocus = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (!on && hasFocus) { hasFocus = false; audio.abandonAudioFocusRequest(focus) }
+        return hasFocus
     }
 
     private fun mood() {
@@ -104,10 +134,12 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private fun next() {
         val v = voice ?: return
         if (v.speaking || v.listening) return mood()
-        if (talking || asking) startListening() else { mood(); main.removeCallbacks(tidy); main.postDelayed(tidy, 5000) }
+        // Without a microphone, or while typing, the card and its buttons are enough.
+        if ((talking || asking) && micAllowed() && v.canListen && overlay?.typing != true) startListening()
+        else { quiet(false); ListenService.pause(false); mood(); main.removeCallbacks(tidy); main.postDelayed(tidy, 5000) }
     }
 
-    override fun onWords(text: String) { silences = 0; overlay?.status(null); bodi?.hear(text); main.postDelayed({ next() }, 60) }
+    override fun onWords(text: String) { silences = 0; overlay?.status(null); overlay?.clear(); bodi?.hear(text); main.postDelayed({ next() }, 60) }
     override fun onPartial(text: String) { overlay?.status(text) }
     override fun onLevel(level: Float) { overlay?.level(level) }
     override fun onSpoken() = next()
@@ -116,11 +148,17 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         if (bodi?.busy != true && !asking && ++silences >= 2) talking = false
         main.postDelayed({ next() }, 250)
     }
-    override fun onProblem(message: String) { talking = false; overlay?.text(message, false); voice?.say(message); mood() }
+    override fun onProblem(message: String) {
+        talking = false
+        // A question on the card stays readable and can still be answered by touch.
+        if (asking) overlay?.status(message) else { overlay?.text(message, false); voice?.say(message) }
+        mood()
+    }
 
     override fun stop() { bodi?.stop() }
     override fun answer(yes: Boolean) { voice?.stopListening(); bodi?.answer(yes); main.postDelayed({ next() }, 60) }
-    override fun typed(text: String) { bodi?.hear(text) }
+    override fun typingStarted() { talking = false; voice?.stopListening(); mood() }
+    override fun typed(text: String) { overlay?.clear(); bodi?.hear(text) }
 
     // ---- Body: what the brain can use ---------------------------------------------------------
 
@@ -128,6 +166,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun speak(text: String, more: Boolean) {
         main.post {
             val v = voice ?: return@post
+            if (text.isNotEmpty()) quiet(true)
             when {
                 more -> { v.stream(text); if (text.isNotEmpty()) overlay?.text(text, true) }
                 text.isEmpty() -> v.hush()
@@ -138,7 +177,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
 
     override fun status(text: String?) { main.post { overlay?.status(text); mood(); if (text == null) next() } }
-    override fun showQuestion(question: String?, yesNo: Boolean) { main.post { asking = question != null; overlay?.question(question, yesNo) } }
+    override fun showQuestion(question: String?, yesNo: Boolean) { main.post { asking = question != null; askingYesNo = asking && yesNo; overlay?.question(question, yesNo) } }
 
     override fun speakFaster(faster: Boolean) {
         val s = App.of(this).settings

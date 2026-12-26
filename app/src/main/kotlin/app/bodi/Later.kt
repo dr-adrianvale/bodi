@@ -26,6 +26,7 @@ import app.bodi.core.Researcher
 import app.bodi.core.claims.Moment
 import app.bodi.core.life.Reminder
 import app.bodi.core.life.Saved
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 object Notify {
@@ -44,7 +45,7 @@ object Alarms {
         val am = c.getSystemService(AlarmManager::class.java)
         val pi = PendingIntent.getBroadcast(c, 0, Intent(c, ReminderReceiver::class.java).setData(Uri.parse("bodi:reminder/${r.id}")), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val at = maxOf(r.at, System.currentTimeMillis() + 1000)
-        // Exact timing needs a special permission on Android 12+; without it this can be some minutes late.
+        // Exact timing needs a special permission on Android 12+; without it this can be up to an hour late.
         if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
         else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
@@ -59,7 +60,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val verdict = saved?.verdict?.let { "${it.ruling.spoken}. ${it.summary}" }.orEmpty()
         Notify.post(c, id.hashCode(), App.REMINDERS, r.about, verdict, saved?.moment?.link?.takeIf { it.startsWith("https://") }.orEmpty())
         BodiService.running?.remindAloud("Reminder. ${r.about}. $verdict")
-        store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == id }) }
+        val next = r.next(System.currentTimeMillis(), ZoneId.systemDefault())
+        store.update { l -> l.copy(reminders = l.reminders.mapNotNull { if (it.id == id) next else it }) }
+        next?.let { Alarms.set(c, it) }
     }
 }
 

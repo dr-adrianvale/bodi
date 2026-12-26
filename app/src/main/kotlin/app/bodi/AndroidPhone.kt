@@ -27,6 +27,7 @@ import app.bodi.core.screen.TreeFlattener
 import app.bodi.core.screen.UiNode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.annotation.RequiresApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -53,12 +54,12 @@ class AndroidPhone(
         val root = windows.firstOrNull { it.isActive && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let(::rootOf)
             ?: windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.let(::rootOf)
             ?: service.rootInActiveWindow
-        val metrics = service.resources.displayMetrics
+        val size = service.displaySize()
         val pkg = root?.packageName?.toString().orEmpty()
-        val flat = flattener.flatten(listOfNotNull(root?.let(::Live)), metrics.widthPixels, metrics.heightPixels)
+        val flat = flattener.flatten(listOfNotNull(root?.let(::Live)), size.x, size.y)
         val title = windows.firstOrNull { it.isActive }?.title?.toString().orEmpty()
         val snapshot = ScreenSnapshot(
-            pkg, appName(pkg), title, flat.nodes, metrics.widthPixels, metrics.heightPixels,
+            pkg, appName(pkg), title, flat.nodes, size.x, size.y,
             windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }, SystemClock.uptimeMillis(),
         )
         synchronized(captures) { captures.addLast(snapshot to flat.sources); while (captures.size > 4) captures.removeFirst() }
@@ -169,15 +170,7 @@ class AndroidPhone(
         if (Build.VERSION.SDK_INT < 30) return null
         var shot: Bitmap? = null
         outOfTheWay(true) {
-            shot = suspendCancellableCoroutine { c ->
-                service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
-                    override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
-                        val b = r.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) }
-                        c.resume(b)
-                    }
-                    override fun onFailure(code: Int) = c.resume(null)
-                })
-            }
+            shot = photograph { delay(1100); photograph { null } }
         }
         val full = shot ?: return null
         return withContext(Dispatchers.Default) {
@@ -186,6 +179,22 @@ class AndroidPhone(
             val out = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 72, it) }
             Picture(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), small.width, small.height)
         }
+    }
+
+    /** Android limits how often the screen may be photographed; [tooSoon] decides what to do then. */
+    @RequiresApi(30)
+    private suspend fun photograph(tooSoon: suspend () -> Bitmap?): Bitmap? {
+        var early = false
+        val shot = suspendCancellableCoroutine<Bitmap?> { c ->
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, object : AccessibilityService.TakeScreenshotCallback {
+                    override fun onSuccess(r: AccessibilityService.ScreenshotResult) {
+                        val b = r.hardwareBuffer.use { buffer -> Bitmap.wrapHardwareBuffer(buffer, r.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false) }
+                        c.resume(b)
+                    }
+                    override fun onFailure(code: Int) { early = code == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT; c.resume(null) }
+                })
+        }
+        return if (early) tooSoon() else shot
     }
 
     private suspend fun touch(n: AccessibilityNodeInfo, ms: Long): Boolean {

@@ -24,23 +24,23 @@ import kotlinx.coroutines.delay
 
 /** Everything Bodi draws over other apps: the orb, the glass card and the teaching spotlight. Main thread only. */
 class Overlay(private val context: Context, private val actions: Actions) {
-    interface Actions { fun orbTapped(); fun stop(); fun answer(yes: Boolean); fun typed(text: String) }
+    interface Actions { fun orbTapped(); fun stop(); fun answer(yes: Boolean); fun typed(text: String); fun typingStarted() }
 
-    private val metrics = context.resources.displayMetrics
-    private val d = metrics.density
+    private val d = context.resources.displayMetrics.density
+    private var size = context.displaySize()
     private fun dp(v: Int) = (v * d).toInt()
 
     private val orb = OrbView(context)
     private val orbWindow = GlassWindow(context, orb, 32 * d, glass = false) {
         width = dp(64); height = dp(64); gravity = Gravity.TOP or Gravity.START
-        x = metrics.widthPixels - dp(72); y = metrics.heightPixels * 6 / 10
+        x = size.x - dp(72); y = size.y * 6 / 10
         flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
     }
 
     private val status = label(13f, 0xB3FFFFFF.toInt(), medium = true)
     private val words = label(18f, Color.WHITE).apply { setLineSpacing(0f, 1.18f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
     private val scroll = object : ScrollView(context) {
-        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((metrics.heightPixels * .3f).toInt(), MeasureSpec.AT_MOST))
+        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((size.y * .3f).toInt(), MeasureSpec.AT_MOST))
     }.apply { isVerticalScrollBarEnabled = false; addView(words) }
     private val no = button("No", 0x2EFFFFFF, Color.WHITE) { actions.answer(false) }
     private val yes = button("Yes", Color.WHITE, 0xFF0A0B10.toInt()) { actions.answer(true) }
@@ -58,7 +58,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
         addView(status); addView(scroll, gap(6)); addView(choices, gap(14)); addView(input, gap(12)); addView(controls, gap(14))
     }
     private val cardWindow = GlassWindow(context, card, 30 * d, glass = true) {
-        width = minOf(metrics.widthPixels - dp(24), dp(520)); height = WRAP_CONTENT
+        width = cardWidth(); height = WRAP_CONTENT
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(20); windowAnimations = android.R.style.Animation_InputMethod
     }
     private val spotlight = SpotlightView(context).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
@@ -70,7 +70,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     init {
         orb.onTap = actions::orbTapped
         orb.onHold = { show(); showInput(true) }
-        orb.onDrag = { dx, dy, done -> if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), metrics.heightPixels - dp(96)) } }
+        orb.onDrag = { dx, dy, done -> if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), size.y - dp(96)) } }
         orbWindow.show()
     }
 
@@ -91,7 +91,27 @@ class Overlay(private val context: Context, private val actions: Actions) {
     fun show() { if (!cardShown) { cardShown = true; cardWindow.show() } }
     fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide() } }
 
+    /** A new request starts on a clean card. */
+    fun clear() { words.text = "" }
+
+    /** Keeps everything on screen when the phone is turned or unfolded. */
+    fun refit() {
+        val old = size
+        size = context.displaySize()
+        orbWindow.change {
+            x = if (x + dp(32) < old.x / 2) dp(8) else size.x - dp(72)
+            y = (y.toLong() * size.y / old.y.coerceAtLeast(1)).toInt().coerceIn(dp(24), size.y - dp(96))
+        }
+        cardWindow.change { width = cardWidth() }
+    }
+
+    private fun cardWidth() = minOf(size.x - dp(24), dp(520))
+    val typing get() = input.visibility == View.VISIBLE
+
     private fun showInput(on: Boolean) {
+        // Up out of the keyboard's way while typing, back within thumb's reach after.
+        cardWindow.change { gravity = (if (on) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL; y = dp(if (on) 48 else 20) }
+        if (on) actions.typingStarted()
         input.visibility = if (on) View.VISIBLE else View.GONE
         cardWindow.typing(on)
         val ime = context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -116,7 +136,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
 
     private fun snap() {
         val from = orbWindow.place.x
-        val to = if (from + dp(32) < metrics.widthPixels / 2) dp(8) else metrics.widthPixels - dp(72)
+        val to = if (from + dp(32) < size.x / 2) dp(8) else size.x - dp(72)
         ValueAnimator.ofInt(from, to).apply { duration = 260; interpolator = PathInterpolator(.2f, .9f, .2f, 1f); addUpdateListener { v -> orbWindow.change { x = v.animatedValue as Int } }; start() }
     }
 

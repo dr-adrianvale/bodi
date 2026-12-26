@@ -9,12 +9,13 @@ import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -53,9 +54,16 @@ class GlassDrawable(private val radius: Float, private val density: Float, priva
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
+/** The whole display, including behind the status and navigation bars, which is how Android measures what is on it. */
+fun Context.displaySize(): Point {
+    val wm = getSystemService(WindowManager::class.java)
+    if (Build.VERSION.SDK_INT >= 30) return wm.maximumWindowMetrics.bounds.let { Point(it.width(), it.height()) }
+    @Suppress("DEPRECATION") return Point().also { wm.defaultDisplay.getRealSize(it) }
+}
+
 /** A floating window with real background blur. Overlay views alone can't have that, but a dialog window can. */
 class GlassWindow(service: Context, content: View, private val radius: Float, glass: Boolean, setup: WindowManager.LayoutParams.() -> Unit) {
-    private val dialog = Dialog(ContextThemeWrapper(service, R.style.Glass))
+    private val dialog = Dialog(service, R.style.Glass)
     private val window = dialog.window!!
 
     init {
@@ -73,7 +81,7 @@ class GlassWindow(service: Context, content: View, private val radius: Float, gl
                 // Battery saver turns blur off; the tint follows so text stays readable.
                 wm.addCrossWindowBlurEnabledListener { paint(it) }
             } else paint(false)
-        }
+        } else window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.attributes = window.attributes.apply { dimAmount = 0f; setup() }
     }
 

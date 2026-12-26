@@ -40,8 +40,9 @@ class ListenActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
         if (result != RESULT_OK || data == null) return done(false)
+        // The service says when it can really hear.
         startForegroundService(Intent(this, ListenService::class.java).putExtra(ListenService.CONSENT, data))
-        done(true)
+        finish()
     }
 
     private fun done(ok: Boolean) { BodiService.running?.listenResult(ok); finish() }
@@ -57,6 +58,10 @@ class ListenService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private var pipe: ParcelFileDescriptor? = null
     @Volatile private var on = false
+    private var announced = false
+    /** Sound can't be heard here, but the words on screen still can be followed. */
+    private var deaf = false
+    private var paused = false
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -70,7 +75,7 @@ class ListenService : Service() {
         if (consent == null || on) return START_NOT_STICKY
         projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, consent)?.also {
             it.registerCallback(object : MediaProjection.Callback() { override fun onStop() = stopSelf() }, main)
-            on = true
+            on = true; live = this
             capture(it)
         }
         return START_NOT_STICKY
@@ -84,7 +89,7 @@ class ListenService : Service() {
             AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(RATE)
                 .setAudioPlaybackCaptureConfig(AudioPlaybackCaptureConfiguration.Builder(p).addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME).addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build())
                 .build().also { it.startRecording() }
-        }.getOrNull() ?: return stopSelf()
+        }.getOrNull() ?: return cannotHear()
         recognise()
         thread(name = "bodi-ears") {
             val buf = ByteArray(RATE / 5)
@@ -100,7 +105,7 @@ class ListenService : Service() {
 
     @RequiresApi(33)
     private fun recognise() {
-        if (!on) return
+        if (!on || paused) return
         recognizer?.destroy(); closePipe()
         val (read, write) = ParcelFileDescriptor.createPipe()
         pipe = write
@@ -110,10 +115,13 @@ class ListenService : Service() {
             override fun onSegmentResults(b: Bundle) { keep(b) }
             override fun onResults(b: Bundle) { keep(b); again(100) }
             override fun onEndOfSegmentedSession() = again(100)
-            override fun onError(code: Int) = again(1500)
+            override fun onError(code: Int) = when (code) {
+                SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> cannotHear()
+                else -> again(1500)
+            }
             private fun again(ms: Long) { main.removeCallbacksAndMessages(AGAIN); main.postDelayed({ recognise() }, AGAIN, ms) }
             override fun onPartialResults(b: Bundle?) = Unit
-            override fun onReadyForSpeech(b: Bundle?) = Unit
+            override fun onReadyForSpeech(b: Bundle?) { if (!announced) { announced = true; BodiService.running?.listenResult(true) } }
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(v: Float) = Unit
             override fun onBufferReceived(b: ByteArray?) = Unit
@@ -129,15 +137,30 @@ class ListenService : Service() {
         main.postDelayed({ runCatching { read.close() } }, 2000)
     }
 
+    private fun cannotHear() { deaf = true; BodiService.running?.listenResult(false); stopSelf() }
+
+    /** Phones usually allow one on-device recogniser at a time, and the user comes first. */
+    private fun rest(yes: Boolean) {
+        if (paused == yes) return
+        paused = yes
+        main.removeCallbacksAndMessages(AGAIN)
+        if (yes) { recognizer?.destroy(); recognizer = null; closePipe() } else if (Build.VERSION.SDK_INT >= 33) recognise()
+    }
+
     private fun closePipe() { runCatching { pipe?.close() }; pipe = null }
 
     override fun onDestroy() {
-        on = false
+        on = false; live = null
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy(); closePipe(); projection?.stop()
-        BodiService.running?.listeningEnded()
+        if (!deaf) BodiService.running?.listeningEnded()
         super.onDestroy()
     }
 
-    companion object { const val CONSENT = "consent"; private const val STOP = "stop"; private const val RATE = 16_000; private val AGAIN = Any() }
+    companion object { const val CONSENT = "consent"; private const val STOP = "stop"; private const val RATE = 16_000; private val AGAIN = Any()
+
+        @android.annotation.SuppressLint("StaticFieldLeak") private var live: ListenService? = null
+        /** Main thread only. */
+        fun pause(yes: Boolean) { live?.rest(yes) }
+    }
 }
