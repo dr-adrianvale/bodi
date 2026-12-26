@@ -14,6 +14,13 @@
 - [ ] Tested with blind users alongside TalkBack
 - [ ] Languages. The model is told to answer in the user's language, but quick requests and Bodi's own phrases are English only
 
+**Next, in order of what the [research](RESEARCH.md#where-this-is-heading) supports**
+
+1. Papers and letters: point the camera at a bill or form and hear what it says, what it wants and by when.
+2. Routines: "when I say good morning, read what I missed, the weather and my reminders".
+3. A caregiver's view, agreed to by both people, for someone new to phones.
+4. Glasses: hear and speak through any Bluetooth glasses first, then the camera on Ray-Ban Meta.
+
 **Stage 3: a product.** Accessibility-tool review and Play listing, a hosted option so nobody needs an AI key, a caregiver mode, and app partnerships through Android's AppFunctions.
 
 ## How it gets fast

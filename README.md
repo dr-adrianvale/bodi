@@ -14,7 +14,8 @@ Phones assume you can see them, read them, and already know how they work. Billi
 |---|---|
 | "Is this true?" | A first impression at once, then an answer with sources |
 | "Save this video" | Bookmarked with a reminder. Bodi looks at the video and its caption, and researches it while you get on with your day |
-| "Is this a scam?" | Checked on the phone, offline |
+| "Is this a scam?" | Warning signs are spotted on the phone, and a link's website is checked for being suspiciously new |
+| "What did I miss?" | Your waiting notifications, people first, without leaving the phone |
 | "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
 | "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
@@ -53,13 +54,13 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 3. Allow **Alarms and reminders** when Bodi asks, so reminders arrive on the minute.
 4. Connect an AI under **Think**. Bodi checks the key before saving it. Reading, messages, reminders and scam checks work without one.
 
-| Service | Cost | Checks facts online |
+| Service | Cost | Checks facts with |
 |---|---|---|
-| [Claude](https://platform.claude.com/settings/keys) | Paid | Yes |
-| [Gemini](https://aistudio.google.com/apikey) | Free plan with daily limits. Google may use what is sent on it to improve its products | No |
-| [OpenAI](https://platform.openai.com/api-keys) | Paid | No |
-| [OpenRouter](https://openrouter.ai/settings/keys) | Free and paid models | No |
-| Any OpenAI-style address | Up to you | No |
+| [Claude](https://platform.claude.com/settings/keys) | Paid | Full web search |
+| [Gemini](https://aistudio.google.com/apikey) | Free plan with daily limits. Google may use what is sent on it to improve its products | Wikipedia and world news |
+| [OpenAI](https://platform.openai.com/api-keys) | Paid | Wikipedia and world news |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Free and paid models | Wikipedia and world news |
+| Any OpenAI-style address | Up to you | Wikipedia and world news |
 
 These are test builds: to move to a newer one you may have to uninstall first, which clears what Bodi has saved.
 
@@ -87,4 +88,4 @@ app/    Android. Screen access, voice, glass overlay, reminders.
 
 ## Privacy
 
-There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). Notifications are read only when you ask what you missed. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.

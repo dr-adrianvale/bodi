@@ -1,9 +1,12 @@
-Bodi 0.3.0 is an early test version for Android 10 and newer.
+Bodi 0.4.0 is an early test version for Android 10 and newer.
 
 **Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it.
 
 **New**
 - Use your own Gemini, OpenAI or OpenRouter key, as well as Claude. Bodi checks the key and says what is wrong with it
+- Every AI can now check facts: Bodi looks them up itself in Wikipedia and world news, and cites only pages it read
+- "Is this a scam?" also says if a link's website is only weeks old
+- "What did I miss?" sums up your notifications on the phone
 - Hide the card with its Hide button or a swipe down. Tap the orb to bring it back
 - Choose Bodi's voice in the app, or say "change your voice"
 
@@ -11,6 +14,6 @@ Bodi 0.3.0 is an early test version for Android 10 and newer.
 - The card could stay on screen and cover other apps
 - A wrong Gemini key gave a confusing message
 
-**Good to know:** only Claude can check facts online for now. With the others, Bodi says when something was not checked.
+**Good to know:** Claude searches the whole web, so it finds more than the others can.
 
 **Not tested yet:** a full task with a real key from each service, TikTok, and TalkBack.

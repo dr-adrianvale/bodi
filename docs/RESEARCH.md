@@ -35,6 +35,20 @@ Figures come from search summaries of the linked pages; most pages could not be 
 
 Blind people, older people and first-time users have the greatest need, the fewest alternatives and a route through Play's rules. The same features (hands-free control, fact-checking, saving) are useful to everyone. That is also the reputation worth earning: *built for the people others forgot, and faster because of it*.
 
+## Where this is heading
+
+Added 26 December 2026, from search summaries. The same caution applies.
+
+| What is changing | What it means for Bodi |
+|---|---|
+| Google is building phone control into Android itself, through Gemini and [AppFunctions](https://smartscope.blog/en/blog/appfunctions-exposing-android-app-features-gemini-ai-agents-2026/) | Tapping buttons will not stay special. Trust, checking and care for people others skip can |
+| Play's rule against autonomous agents now names automation tools and assistants as apps that [do not count as accessibility tools](https://support.google.com/googleplay/android-developer/answer/10964491) | Being truly built for disabled people is not only the mission. It is the only clear way into the store |
+| Investors put about [$1.8 billion](https://dealroom.co/charts/personal-ai-agent-startups) into personal agents in 2026, up from $620 million in 2025 | There is money, and strong competition. No figures were found on whether people keep using or paying for them |
+| A 2026 study found blind users finished tasks faster with [spoken summaries and commands](https://arxiv.org/html/2605.09803v1) than with TalkBack alone, but still hit gaps | The approach works. Testing with blind people is the most useful next step |
+| Meta's [glasses toolkit](https://developers.meta.com/wearables/faq/) reached 1.0 with camera and microphone access, but it is unclear whether apps can be published yet | Possible for testing. Worth it once the phone version is loved |
+
+**What makes a company of it is evidence, not more features:** people who still use Bodi after two weeks, and one group who would be upset to lose it.
+
 ## Before calling it a startup
 
 Put it in front of ten people: at least four blind or low-vision, three over 65, three new to smartphones. Continue if six still use it after two weeks. Nothing in this document replaces that.
