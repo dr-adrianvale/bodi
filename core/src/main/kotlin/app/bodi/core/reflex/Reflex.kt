@@ -24,6 +24,7 @@ sealed interface Intent {
     data class FactCheck(val claim: String?) : Intent
     data class Save(val whenText: String?) : Intent
     data class Remind(val about: String, val whenText: String) : Intent
+    data class CancelReminder(val about: String) : Intent
     data class Message(val who: String, val text: String, val app: MessageApp?) : Intent
     data class CheckOn(val who: String) : Intent
     data class KeepInTouch(val who: String, val everyDays: Int) : Intent
@@ -78,6 +79,8 @@ object Reflex {
     private val MESSAGE = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms|tell)(?: message)?(?: to)? (.{1,40}?)(?: on (whatsapp|sms))?(?:,? (?:saying|to say|that says|and say|and tell (?:him|her|them)|that)|:) (.{1,1000})")
     private val CHECK_ON = rx("check (?:up |in )?(?:on|with) (.{1,40}?)")
     private val TOUCH = rx("(?:remind me to |help me )?(?:check (?:up |in )?(?:on|with)|keep in touch with|stay in touch with|message|call) (.{1,40}?) every (?:(\\d{1,2}|two|three|four|other) )?(day|week|month)s?")
+    private val FORGET = rx("(?:stop reminding me|don'?t remind me)(?: (?:to|about))? (.{2,80})|(?:cancel|delete|remove|stop) (?:the |my )?(.{2,80}?) reminders?|(?:cancel|delete|remove|stop) (?:the |my )?reminders? (?:to|about|for) (.{2,80})")
+    private val AT = Regex("^(?:at|by|around) ", RegexOption.IGNORE_CASE)
     private val TEACH = rx("(?:(?:show|teach) me how to|how (?:do|can) i|help me learn to) (.{3,200})")
 
     /** Two requests in one sentence need planning. */
@@ -133,8 +136,14 @@ object Reflex {
             if (n > 0 && !PRONOUN.matches(m.groupValues[1])) return Intent.KeepInTouch(m.groupValues[1].trim(), n * unit)
         }
         REMIND_WHEN.matchEntire(s)?.let { m ->
-            if (WhenParser.looksLikeTime(m.groupValues[1])) return Intent.Remind(m.groupValues[2].trim(), m.groupValues[1].trim())
+            val day = m.groupValues[1].trim()
+            if (WhenParser.looksLikeTime(day)) {
+                // "Remind me tomorrow to take my medicine at 8pm": the hour came last.
+                val (about, hour) = splitTime(m.groupValues[2].trim()) ?: return Intent.Remind(m.groupValues[2].trim(), day)
+                return if (AT.containsMatchIn(hour) && WhenParser.looksLikeTime("$day $hour")) Intent.Remind(about, "$day $hour") else Intent.Remind(m.groupValues[2].trim(), day)
+            }
         }
+        FORGET.matchEntire(s)?.let { m -> return Intent.CancelReminder(m.groupValues.drop(1).first { it.isNotBlank() }.trim()) }
         remindTo(s)?.let { return it }
         TEACH.matchEntire(s)?.let { return Intent.Teach(it.groupValues[1].trim()) }
         FACT_ABOUT.matchEntire(s)?.let { return Intent.FactCheck(it.groupValues[1].trim()) }
@@ -162,10 +171,14 @@ object Reflex {
     private fun remindTo(s: String): Intent.Remind? {
         if (!REMIND_TO.matches(s)) return null
         val body = s.substring(s.indexOf("me ", ignoreCase = true) + 3).replaceFirst(Regex("^(?:to|about|that) ", RegexOption.IGNORE_CASE), "")
-        val words = body.split(' ')
+        return splitTime(body)?.let { (about, time) -> Intent.Remind(about, time) }
+    }
+
+    private fun splitTime(s: String): Pair<String, String>? {
+        val words = s.split(' ')
         for (i in 1 until words.size) {
             val tail = words.drop(i).joinToString(" ")
-            if (WhenParser.looksLikeTime(tail)) return Intent.Remind(words.take(i).joinToString(" "), tail)
+            if (WhenParser.looksLikeTime(tail)) return words.take(i).joinToString(" ") to tail
         }
         return null
     }

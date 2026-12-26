@@ -63,8 +63,11 @@ class StepRunner(private val phone: Phone, private val gate: RiskGate, private v
                     // Seconds may have passed. What was approved must still be what is there.
                     now = phone.screen()
                     if (node != null) {
-                        node = Selector.of(node, asked).find(now)
-                            ?: return stop("step $n: the screen changed while waiting for approval")
+                        val button = node
+                        val which = Selector.of(button, asked)
+                        node = which.find(now) ?: return stop("step $n: the screen changed while waiting for approval")
+                        // One of several identical buttons with nothing beside it to tell them apart.
+                        if (which.matches > 1 && RiskGate.rowOf(button, asked) == null && now.allText != asked.allText) return stop("step $n: the list changed while waiting for approval")
                     }
                     if (gate.judge(step, node, now, userRequest) != v) return stop("step $n: what was approved changed while waiting, so nothing was pressed")
                 }

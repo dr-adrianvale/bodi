@@ -23,7 +23,28 @@ object WhenParser {
             "monday|tuesday|wednesday|thursday|friday|saturday|sunday|a\\.?m\\.?|p\\.?m\\.?|o'?clock|\\d{1,2}(?:[:.]\\d{2})?(?:am|pm)?)(?=\\W|$)",
     )
 
-    fun looksLikeTime(text: String) = parse(text, LocalDateTime.of(2026, 1, 5, 12, 0)) != null
+    /** A time that comes round again. [first] is still words, for [parse]. */
+    data class Repeat(val everyDays: Int, val first: String)
+
+    private val DAILY = Regex("\\b(?:every ?day|daily|each day)\\b")
+    private val DAILY_PART = Regex("\\b(?:every|each) (morning|afternoon|evening|night|lunch ?time)\\b")
+    private val WEEKLY_ON = Regex("\\b(?:every|each) (monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\\b")
+    private val WEEKLY = Regex("\\b(?:every week|weekly|each week)\\b")
+
+    /** Finds "every day at 8" or "every Monday". Null if nothing repeats. */
+    fun repeat(text: String): Repeat? {
+        val s = text.trim().lowercase()
+        fun rest(r: Regex, put: String, otherwise: String) = r.replace(s, put).replace(Regex("\\s+"), " ").trim().ifEmpty { otherwise }
+        return when {
+            DAILY_PART.containsMatchIn(s) -> Repeat(1, rest(DAILY_PART, "in the $1", ""))
+            DAILY.containsMatchIn(s) -> Repeat(1, rest(DAILY, "", "at 9am"))
+            WEEKLY_ON.containsMatchIn(s) -> Repeat(7, rest(WEEKLY_ON, "$1", ""))
+            WEEKLY.containsMatchIn(s) -> Repeat(7, rest(WEEKLY, "", "next week"))
+            else -> null
+        }
+    }
+
+    fun looksLikeTime(text: String) = parse(repeat(text)?.first ?: text, LocalDateTime.of(2026, 1, 5, 12, 0)) != null
 
     /** Always in the future. Null if any word is not understood, so a wrong time is never set silently. */
     fun parse(text: String, now: LocalDateTime): LocalDateTime? {
@@ -47,6 +68,8 @@ object WhenParser {
         }
         if (s.isEmpty() || !understood(s)) return null
 
+        // "2 at 9pm" holds two clocks, so one of them is not a time.
+        if (CLOCK.findAll(s).count() > 1) return null
         val clock = time(s)
         // "Tomorrow at 25" is a mishearing, not nine o'clock.
         if (clock == null && s.any { it.isDigit() }) return null
@@ -56,6 +79,7 @@ object WhenParser {
             "day after tomorrow" in s -> today.plusDays(2)
             "tomorrow" in s -> today.plusDays(1)
             "today" in s || "tonight" in s || Regex("\\bthis (morning|afternoon|evening)").containsMatchIn(s) -> today
+            weekday != null && "next week" in s -> today.plusDays(8L - today.dayOfWeek.value).with(weekday)
             weekday != null -> {
                 var d = today
                 while (d.dayOfWeek != weekday || !LocalDateTime.of(d, clock ?: DEFAULT).isAfter(now)) d = d.plusDays(1)
@@ -93,7 +117,7 @@ object WhenParser {
                 half == "pm" -> { if (h !in 1..12) return null; h = h % 12 + 12 }
                 part in setOf("afternoon", "evening", "night", "tonight") && h in 1..11 -> h += 12
                 // Nobody means 3 in the morning by "tomorrow at 3".
-                part == null && h in 1..6 && m.groupValues[2].isEmpty() -> h += 12
+                part == null && h in 1..6 && !m.groupValues[1].startsWith("0") -> h += 12
             }
             return LocalTime.of(h, min)
         }

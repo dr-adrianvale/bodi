@@ -12,7 +12,7 @@ import kotlinx.serialization.Serializable
 
 /** A task that worked before, kept as steps. `{0}`, `{1}` stand for the parts that change. */
 @Serializable
-data class Route(val pattern: String, val steps: List<Step>, val endPackage: String, val spoken: String)
+data class Route(val pattern: String, val steps: List<Step>, val endPackage: String)
 
 /**
  * Muscle memory. The first time Bodi does something the model works it out; after that the same
@@ -29,7 +29,7 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
 
     @Synchronized
     fun learn(request: String, outcome: Outcome, endPackage: String): Route? {
-        if (outcome.ending != Ending.DONE || outcome.steered) return null
+        if (outcome.ending != Ending.DONE || !outcome.repeatable || FAILED.containsMatchIn(outcome.spoken)) return null
         val steps = outcome.steps.filterNot { it.step is Step.Wait }
         if (steps.size !in 2..15) return null
         // Must begin somewhere reachable from anywhere.
@@ -37,14 +37,17 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
         if (first !is Step.OpenApp && first !is Step.OpenUrl && !(first is Step.Press && first.key == SystemKey.HOME)) return null
 
         val goal = normalise(request)
+        // The answer to a question changes, so it has to be worked out again each time.
+        if (QUESTION.containsMatchIn(goal)) return null
         // What was typed is what varies between one request and the next.
         val slots = steps.mapNotNull { (it.step as? Step.Type)?.text?.trim() }.filter { it.length > 1 && occursOnce(goal, it) }.distinct()
-            .sortedBy { goal.indexOf(it, ignoreCase = true) }
+            .sortedBy { whole(it).find(goal)!!.range.first }
         if (overlapping(goal, slots)) return null
-        fun template(s: String) = slots.foldIndexed(s) { i, acc, v -> acc.replace(v, "{$i}", ignoreCase = true) }
+        fun template(s: String) = slots.foldIndexed(s) { i, acc, v -> whole(v).replace(acc) { "{$i}" } }
 
         val kept = steps.map { portable(it, goal, slots, ::template) ?: return null }
-        val route = Route(template(goal), kept, endPackage, template(outcome.spoken))
+        val route = Route(template(goal), kept, endPackage)
+        if (slots.isNotEmpty() && !isSpecific(route)) return null
         routes = (listOf(route) + routes.filterNot { it.pattern == route.pattern }).take(MAX)
         lastUsed = route
         onChange(routes)
@@ -56,6 +59,8 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
         val goal = normalise(request)
         for (r in routes) {
             val m = regex(r.pattern).matchEntire(goal) ?: continue
+            // "Jazz and then text Ada" is more than a search for jazz.
+            if (m.groupValues.drop(1).any { SECOND_TASK.containsMatchIn(it) }) continue
             lastUsed = r
             return r to m.groupValues.drop(1)
         }
@@ -72,13 +77,13 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
         return true
     }
 
-    class Replay(val finished: Boolean, val done: List<DoneStep>, val spoken: String, val declined: Boolean)
+    class Replay(val finished: Boolean, val done: List<DoneStep>, val declined: Boolean)
 
     suspend fun replay(route: Route, values: List<String>, request: String, phone: Phone, gate: RiskGate, approver: Approver): Replay {
         val steps = route.steps.map { fill(it, values) }
         val result = StepRunner(phone, gate, approver).run(steps, phone.screen(), request)
         val finished = result.stopped == null && result.screen.packageName == route.endPackage
-        return Replay(finished, result.done, fill(route.spoken, values), result.declined)
+        return Replay(finished, result.done, result.declined)
     }
 
     private fun portable(d: DoneStep, goal: String, slots: List<String>, template: (String) -> String): Step? {
@@ -89,7 +94,8 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
             // A row naming something in the request ("Ada · see you soon · 10:32"): find it by that name.
             if (name.length > 1 && occursOnce(goal, name)) return Target.Words(name)
             // Any other multi-part row is live content and will read differently tomorrow.
-            return if (" · " in s.label || s.label.length > 60) null else Target.Known(s)
+            // So is "the third of five identical buttons".
+            return if (" · " in s.label || s.label.length > 60 || s.matches > 1) null else Target.Known(s)
         }
         return when (val step = d.step) {
             is Step.Tap -> target()?.let { Step.Tap(it) }
@@ -124,15 +130,30 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
         return Regex(out.append(Regex.escape(pattern.substring(at))).toString(), RegexOption.IGNORE_CASE)
     }
 
-    private fun occursOnce(goal: String, v: String) = Regex("(?<!\\w)" + Regex.escape(v) + "(?!\\w)", RegexOption.IGNORE_CASE).findAll(goal).count() == 1
+    /** "Find {0}" fits almost anything, so a pattern must name its app or have enough words of its own. */
+    private fun isSpecific(r: Route): Boolean {
+        val words = SLOT.replace(r.pattern, " ").lowercase().split(Regex("\\W+")).filter { it.isNotEmpty() }
+        val app = (r.steps.first() as? Step.OpenApp)?.name?.lowercase()?.split(Regex("\\W+")).orEmpty()
+        return words.any { it in app } || words.count { it !in COMMON } >= 2
+    }
+
+    private fun whole(v: String) = Regex("(?<!\\w)" + Regex.escape(v) + "(?!\\w)", RegexOption.IGNORE_CASE)
+    private fun occursOnce(goal: String, v: String) = whole(v).findAll(goal).count() == 1
     private fun overlapping(goal: String, slots: List<String>): Boolean {
-        val ranges = slots.map { s -> goal.indexOf(s, ignoreCase = true).let { it until it + s.length } }
+        val ranges = slots.map { s -> whole(s).find(goal)!!.range }
         return ranges.zipWithNext().any { (a, b) -> a.last >= b.first }
     }
 
     companion object {
         private const val MAX = 100
         private val SLOT = Regex("\\{(\\d)}")
+        private val QUESTION = Regex("^(?:what|how|who|whose|when|where|why|which|is|are|am|do|does|did|has|have|any|tell me|read|check|count|compare|explain|summari[sz]e|find out|look up)\\b", RegexOption.IGNORE_CASE)
+        private val FAILED = Regex("\\?|\\b(?:sorry|unable|unfortunately|no results?|not (?:find|found|able|available)|(?:could|can|did|does|is|was|were)n['’]?t|cannot)\\b", RegexOption.IGNORE_CASE)
+        private val SECOND_TASK = Regex("\\b(?:and|then)\\b", RegexOption.IGNORE_CASE)
+        private val COMMON = setOf(
+            "a", "an", "the", "for", "to", "in", "on", "at", "of", "up", "with", "and", "my", "me", "some", "is", "it", "from", "about", "please",
+            "find", "search", "look", "get", "show", "open", "go", "play", "send", "message", "want", "i",
+        )
         fun normalise(s: String) = s.trim().trimEnd('.', '!', '?').replace(Regex("\\s+"), " ").replace(Regex("^(please|hey bodi|bodi|can you|could you)[, ]+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("[{}]"), "")
     }

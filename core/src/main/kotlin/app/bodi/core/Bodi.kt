@@ -28,6 +28,7 @@ import app.bodi.core.reflex.Reflex
 import app.bodi.core.reflex.WhenParser
 import app.bodi.core.safety.Conversation
 import app.bodi.core.safety.PrivateApps
+import app.bodi.core.safety.Redactor
 import app.bodi.core.safety.RiskGate
 import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.ScreenWriter
@@ -38,6 +39,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URLEncoder
@@ -130,7 +132,8 @@ class Bodi(
         override fun hear(textChunk: String) { streamed.append(textChunk); body.speak(textChunk, more = true) }
         override fun status(text: String) { doing = text; body.status(text) }
     }
-    private val streamed = StringBuilder()
+    // Written by the network thread and read by the task.
+    private val streamed = StringBuffer()
 
     private suspend fun wait(question: String, yesNo: Boolean): String? {
         val p = Pending(yesNo, CompletableDeferred())
@@ -179,6 +182,7 @@ class Bodi(
             is Intent.SpeakFaster -> { body.speakFaster(intent.faster); return say(if (intent.faster) "Okay, faster." else "Okay, slower.") }
             is Intent.WatchWithMe -> return body.watchWithMe(intent.on)
             is Intent.Remind -> return remindMe(intent)
+            is Intent.CancelReminder -> return cancelReminder(intent.about)
             is Intent.KeepInTouch -> return keepInTouch(intent)
             Intent.WhatDidISave -> return say(savedSummary())
             Intent.WhoToCheckOn -> return say(friendSummary())
@@ -191,7 +195,8 @@ class Bodi(
 
     private fun start(said: String, intent: Intent) {
         task?.cancel()
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 handle(said, intent)
             } catch (e: CancellationException) {
@@ -201,8 +206,8 @@ class Bodi(
             } catch (_: Exception) {
                 say("Something went wrong, so I've stopped.")
             } finally {
-                agent = null; doing = ""
-                body.status(null)
+                // A task that was replaced must not tidy away the one that replaced it.
+                if (task === job) { agent = null; doing = ""; body.status(null) }
             }
         }
         task = job
@@ -242,7 +247,7 @@ class Bodi(
         val done = if (coach) emptyList() else routes.match(request)?.let { (route, values) ->
             val replay = routes.replay(route, values, request, phone, gate, human)
             if (replay.declined) return say("Okay, I've left it.")
-            if (replay.finished) return say(replay.spoken)
+            if (replay.finished) return say("Done.")
             replay.done
         }.orEmpty()
 
@@ -250,7 +255,7 @@ class Bodi(
         val hands = if (coach) CoachPhone(phone, body) else phone
         val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer)
         agent = a
-        streamed.clear()
+        streamed.setLength(0)
         val out = a.run(request, done, coach, context)
         body.speak("", more = true)
         // A finished answer was already spoken as it streamed in.
@@ -265,7 +270,7 @@ class Bodi(
 
     private suspend fun moment(): Moment? {
         val s = phone.screen()
-        if (privateApps.isPrivate(s.packageName)) { say("${s.appName} is private, so I don't look at it."); return null }
+        if (privateApps.isPrivate(s)) { say("${s.appName} is private, so I don't look at it."); return null }
         val captions = moments.recentCaptions(clock())
         return Moment(s.appName, writer.write(s), (captions + "\n" + moments.recentSpeech(clock())).trim(), URL.find(s.allText)?.value.orEmpty())
     }
@@ -274,7 +279,7 @@ class Bodi(
         val m = moment() ?: return
         val brain = llm() ?: return say("${ScamSigns.spoken(ScamSigns.check(m.screenText + "\n" + m.heard))} To check facts online I need an AI key. $ASK_KEY")
         human.status("Checking")
-        val picture = if (phone.screen().nodes.any { it.password }) null else phone.picture()
+        val picture = if (Redactor.showsSecret(phone.screen())) null else phone.picture()
         val checker = ClaimChecker(brain)
         coroutineScope {
             // Both start together, so the real answer is already on its way during the first impression.
@@ -324,7 +329,9 @@ class Bodi(
         // Opens the right chat with the words filled in. Nothing is sent until the button is pressed.
         val opened = phone.openUrl(if (whatsapp) "whatsapp://send?phone=${number.trimStart('+')}&text=$encoded" else "smsto:$number?body=$encoded")
         if (!opened) return say("I couldn't open the chat.")
-        val chat = phone.settle(before, 5000).let { if (Conversation.draft(it) == null) phone.settle(it, 3000) else it }
+        var chat = phone.settle(before, 5000)
+        // A messaging app that has to start first shows its logo, then its chat list, and only then the chat.
+        withTimeoutOrNull(8000) { while (Conversation.draft(chat)?.trim() != text.trim()) { delay(150); chat = phone.screen() } }
         if (Conversation.draft(chat)?.trim() != text.trim()) return say("The chat didn't open the way I expected, so I haven't sent anything.")
         val button = if (whatsapp) Target.Id("com.whatsapp:id/send") else Target.Words("send")
         val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(button)), chat, "$said ${contact.name}")
@@ -381,13 +388,25 @@ class Bodi(
     private fun remindMe(i: Intent.Remind) = say(setReminder(i.about, i.whenText)?.let { "Okay, I'll remind you $it." } ?: "I didn't catch when. Try: remind me to ${i.about} tomorrow at nine.")
 
     private fun setReminder(about: String, whenText: String): String? {
-        val at = WhenParser.parse(whenText, local(clock())) ?: return null
-        addReminder(about, at, null)
-        return say(at)
+        val repeat = WhenParser.repeat(whenText)
+        val at = WhenParser.parse(repeat?.first ?: whenText, local(clock())) ?: return null
+        addReminder(about, at, null, repeat?.everyDays ?: 0)
+        return if (repeat == null) say(at) else "every ${if (repeat.everyDays == 1) "day" else "week"}, starting ${say(at)}"
     }
 
-    private fun addReminder(about: String, at: LocalDateTime, savedId: Long?) {
-        val r = Reminder(store.newId(clock()), at.atZone(zone()).toInstant().toEpochMilli(), about, savedId)
+    private fun cancelReminder(about: String) {
+        fun words(s: String) = s.lowercase().split(Regex("\\W+")).filter { it.length > 2 && it !in FILLER }.toSet()
+        val wanted = words(about)
+        val found = store.life.reminders.filter { wanted.isNotEmpty() && words(it.about).containsAll(wanted) }
+        when (found.size) {
+            0 -> say("I don't have a reminder about $about.")
+            1 -> { store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == found[0].id }) }; say("Okay, I won't remind you: ${found[0].about}.") }
+            else -> say("There are ${found.size} like that: ${found.take(4).joinToString("; ") { it.about }}. Say cancel, then the full name of the one you mean.")
+        }
+    }
+
+    private fun addReminder(about: String, at: LocalDateTime, savedId: Long?, everyDays: Int = 0) {
+        val r = Reminder(store.newId(clock()), at.atZone(zone()).toInstant().toEpochMilli(), about, savedId, everyDays)
         store.update { it.copy(reminders = it.reminders + r) }
         body.schedule(r)
     }
@@ -422,6 +441,7 @@ class Bodi(
         private val YOU_CHOOSE = Regex("\\b(?:you (?:choose|decide|pick)|anything|whatever|up to you)\\b", RegexOption.IGNORE_CASE)
         private val THIS_PERSON = Regex("(?:this|that) person|him|her|them", RegexOption.IGNORE_CASE)
         private val URL = Regex("https?://[^\\s\"<>]+")
+        private val FILLER = setOf("the", "and", "about", "for", "take", "that", "this")
         private const val ASK_KEY = "You can add one in Bodi's settings."
         private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, read the screen, send messages, set reminders and check for scams."
         private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. Save this. Message Ada saying I'm on my way. " +

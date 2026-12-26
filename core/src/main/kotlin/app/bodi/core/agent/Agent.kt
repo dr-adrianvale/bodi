@@ -14,7 +14,9 @@ import app.bodi.core.llm.Request
 import app.bodi.core.llm.Role
 import app.bodi.core.llm.Stop
 import app.bodi.core.safety.PrivateApps
+import app.bodi.core.safety.Redactor
 import app.bodi.core.safety.RiskGate
+import app.bodi.core.safety.Untrusted
 import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.ScreenWriter
 import kotlinx.coroutines.channels.Channel
@@ -37,7 +39,8 @@ fun interface Reminders {
 }
 
 enum class Ending { DONE, DECLINED, FAILED }
-class Outcome(val ending: Ending, val spoken: String, val steps: List<DoneStep>, val modelCalls: Int, val steered: Boolean)
+/** [repeatable] is false when the result depended on more than the steps, so replaying them would not do the job again. */
+class Outcome(val ending: Ending, val spoken: String, val steps: List<DoneStep>, val modelCalls: Int, val repeatable: Boolean)
 
 class Agent(
     private val llm: Llm,
@@ -63,11 +66,14 @@ class Agent(
         var screen = phone.screen()
         var messages = opening(request, screen, done, coach, context)
         var calls = 0
-        var steered = false
+        var repeatable = true
+        // Everything said since the start, so a restart never goes back to a plan the user has changed.
+        val changes = ArrayList<String>()
+        fun restart() = opening(request, screen, done, coach, context, changes)
         var lastMove: Pair<List<Step>, Int>? = null
         var repeats = 0
         var truncated = 0
-        fun end(e: Ending, words: String) = Outcome(e, words, done, calls, steered)
+        fun end(e: Ending, words: String) = Outcome(e, words, done, calls, repeatable)
 
         while (calls < maxModelCalls) {
             calls++
@@ -76,7 +82,8 @@ class Agent(
                 Stop.REFUSED -> return end(Ending.FAILED, "I'm not able to help with that one.")
                 Stop.TRUNCATED -> {
                     if (++truncated > 1) return end(Ending.FAILED, "I got tangled up on that. Could you say it a different way?")
-                    messages = opening(request, phone.screen().also { screen = it }, done, coach, context)
+                    screen = phone.screen()
+                    messages = restart()
                     continue
                 }
                 Stop.PAUSED -> { messages = messages + reply.message; continue }
@@ -87,7 +94,8 @@ class Agent(
             if (reply.toolCalls.isEmpty()) {
                 // They may have spoken during the last sentence; that still counts.
                 val late = drain() ?: return end(Ending.DONE, reply.text.ifBlank { "Done." })
-                steered = true
+                repeatable = false
+                changes += late
                 screen = phone.screen()
                 messages = messages + Message(Role.USER, "<user>${late}</user>\n${show(screen)}")
                 continue
@@ -119,16 +127,21 @@ class Agent(
                         Part.ToolResult(call.id, "$head$nudge\n${show(screen)}", isError = batch.stopped != null)
                     }
                     "look" -> {
+                        repeatable = false
                         human.status("Looking")
                         val s = phone.screen()
                         val picture = if (isHidden(s)) null else phone.picture()
                         Part.ToolResult(call.id, if (picture == null) "This screen can't be photographed." else "The screen now:", picture, isError = picture == null)
                     }
                     "ask_user" -> {
-                        val answer = call.input.str("question")?.let { human.ask(it) }
+                        repeatable = false
+                        val question = call.input.str("question")
+                        val answer = question?.let { human.ask(it) }
+                        if (!answer.isNullOrBlank()) changes += "$answer (when asked: $question)"
                         Part.ToolResult(call.id, if (answer.isNullOrBlank()) "No answer." else "<user>$answer</user>")
                     }
                     "remind" -> {
+                        repeatable = false
                         val set = reminders.remind(call.input.str("about").orEmpty(), call.input.str("when").orEmpty())
                         Part.ToolResult(call.id, if (set == null) "That time was not understood. Try a form like: tomorrow at 9am" else "Reminder set for $set.", isError = set == null)
                     }
@@ -136,43 +149,38 @@ class Agent(
                 }
                 results += result
             }
-            drain()?.let { steered = true; results += Part.Text("The user just said: <user>$it</user>") }
+            drain()?.let { repeatable = false; changes += it; results += Part.Text("The user just said: <user>$it</user>") }
             messages = messages + Message(Role.USER, results)
-            if (reply.inputTokens + reply.outputTokens > contextLimit) messages = opening(request, screen, done, coach, context, reminders = drainedNotes(messages))
+            if (reply.inputTokens + reply.outputTokens > contextLimit) messages = restart()
         }
         return end(Ending.FAILED, "This is taking longer than it should, so I've stopped where I am.")
     }
 
     private fun opening(
-        request: String, screen: ScreenSnapshot, done: List<DoneStep>, coach: Boolean, context: String, reminders: String = "",
+        request: String, screen: ScreenSnapshot, done: List<DoneStep>, coach: Boolean, context: String, changes: List<String> = emptyList(),
     ): List<Message> = listOf(
         Message(Role.USER, buildString {
             if (coach) append(Prompts.COACH).append("\n\n")
             if (context.isNotBlank()) append(context).append("\n\n")
             append("<user>").append(request).append("</user>\n")
-            if (reminders.isNotBlank()) append("Later the user added: ").append(reminders).append('\n')
+            if (changes.isNotEmpty()) append("Since then they said, newest last: <user>").append(changes.joinToString(". ")).append("</user>\n")
             if (done.isNotEmpty()) append("Already done: ").append(done.takeLast(40).joinToString("; ") { summary(it) }).append(". Carry on from the current screen.\n")
             append(show(screen))
         }),
     )
 
-    /** Keeps what the user said mid-task when the conversation is restarted. */
-    private fun drainedNotes(messages: List<Message>) = messages.drop(1).filter { it.role == Role.USER }
-        .flatMap { it.parts }.mapNotNull { (it as? Part.Text)?.text ?: (it as? Part.ToolResult)?.text }
-        .flatMap { USER_TAG.findAll(it).map { m -> m.groupValues[1] } }.joinToString(". ")
-
     private fun drain(): String? = generateSequence { interjections.tryReceive().getOrNull() }.toList().takeIf { it.isNotEmpty() }?.joinToString(". ")
 
-    private fun isHidden(s: ScreenSnapshot) = privateApps.isPrivate(s.packageName) || s.nodes.any { it.password }
+    private fun isHidden(s: ScreenSnapshot) = privateApps.isPrivate(s) || Redactor.showsSecret(s)
 
     private fun show(s: ScreenSnapshot) = "<screen>\n" + when {
-        privateApps.isPrivate(s.packageName) -> "${s.appName} is a private app. Its contents are hidden from you and you cannot operate it. The user must do this part."
+        privateApps.isPrivate(s) -> "${s.appName} is a private app. Its contents are hidden from you and you cannot operate it. The user must do this part."
         // The tag is what separates strangers' words from the user's, so nothing on screen may forge it.
-        else -> writer.write(s).replace(TAG, "‹")
+        else -> Untrusted.fence(writer.write(s))
     } + "\n</screen>"
 
     private fun summary(d: DoneStep): String {
-        val on = d.selector?.label?.take(40)?.replace(TAG, "‹")?.ifBlank { null }?.let { " “$it”" }.orEmpty()
+        val on = d.selector?.label?.take(40)?.let(Untrusted::fence)?.ifBlank { null }?.let { " “$it”" }.orEmpty()
         return when (val s = d.step) {
             is Step.Tap -> "pressed$on"
             is Step.LongPress -> "held$on"
@@ -192,10 +200,5 @@ class Agent(
         is Step.Scroll -> "Looking further"
         is Step.Tap -> (s.target as? Target.Words)?.let { "Pressing ${it.words}" } ?: "Working"
         else -> "Working"
-    }
-
-    private companion object {
-        val TAG = Regex("<(?=\\s*/?\\s*(user|screen)\\b)", RegexOption.IGNORE_CASE)
-        val USER_TAG = Regex("<user>(.*?)</user>", RegexOption.DOT_MATCHES_ALL)
     }
 }

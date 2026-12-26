@@ -31,7 +31,7 @@ class BrainTest {
         assertEquals(2, llm.asked.size); assertEquals(listOf("open Music", "type jazz", "submit"), phone.log)
         phone.log.clear(); phone.now = home
         b.hear("find afrobeats in my music"); runCurrent()
-        assertEquals("no model on repeat", 2, llm.asked.size); assertEquals(listOf("open Music", "type afrobeats", "submit"), phone.log); assertEquals("Here is afrobeats.", body.said.last())
+        assertEquals("no model on repeat", 2, llm.asked.size); assertEquals(listOf("open Music", "type afrobeats", "submit"), phone.log); assertEquals("Done.", body.said.last())
     }
     @Test fun aWrongRouteIsForgotten() = runTest {
         val phone = FakePhone(home); phone.onOpen["music"] = { music }
@@ -82,7 +82,7 @@ class BrainTest {
     @Test fun wrongChatOrUnclearContactSendsNothing() = runTest {
         body.people = listOf(Contact("Ada Obi", "1111111111"), Contact("Ada Mensah", "2222222222")); val phone = FakePhone(home); phone.onOpen["url"] = { chat("someone else's draft") }
         val b = bodi(phone, null); b.hear("message Ada saying hi there"); runCurrent(); b.hear("the nice one"); runCurrent(); assertTrue(phone.log.isEmpty())
-        b.hear("message Ada saying hi there"); runCurrent(); b.hear("Mensah"); runCurrent(); assertFalse("tap Send" in phone.log); assertTrue("haven't sent" in body.said.last())
+        b.hear("message Ada saying hi there"); runCurrent(); b.hear("Mensah"); runCurrent(); testScheduler.advanceTimeBy(9000); runCurrent(); assertFalse("tap Send" in phone.log); assertTrue("haven't sent" in body.said.last())
     }
     @Test fun savingRemindsAndResearches() = runTest {
         val store = LifeStore(tmp.root.resolve("s.json")); val phone = FakePhone(screen("com.tiktok", node(0, "Earn 300 dollars a day with this trick", click = false)))

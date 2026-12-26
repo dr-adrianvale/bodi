@@ -47,7 +47,7 @@ object Tools {
     )
     val REMIND = ToolSpec(
         "remind", "Set a reminder.",
-        schema("""{"type":"object","additionalProperties":false,"required":["about","when"],"properties":{"about":{"type":"string"},"when":{"type":"string","description":"In the user's words, for example: tomorrow at 9am"}}}"""),
+        schema("""{"type":"object","additionalProperties":false,"required":["about","when"],"properties":{"about":{"type":"string"},"when":{"type":"string","description":"In the user's words, for example: tomorrow at 9am, or every day at 8pm"}}}"""),
     )
     val ALL = listOf(ACT, LOOK, ASK, REMIND)
 

@@ -14,6 +14,8 @@ import app.bodi.core.llm.Stop
 import app.bodi.core.llm.Tier
 import app.bodi.core.llm.ToolSpec
 import app.bodi.core.action.Picture
+import app.bodi.core.safety.Redactor
+import app.bodi.core.safety.Untrusted
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -72,9 +74,10 @@ class ClaimChecker(private val llm: Llm) {
                     if (verdict != null) return verdict
                     if (nudged) throw LlmException("I couldn't reach a clear answer on that.", true)
                     nudged = true
-                    val nudge: Part = if (call != null) Part.ToolResult(call.id, "The report was incomplete. Call report_verdict again with every field.", isError = true)
-                    else Part.Text("Now call report_verdict with your conclusion.")
-                    messages = messages + reply.message + Message(Role.USER, listOf(nudge))
+                    // Every call needs its own answer, even when one reply holds several.
+                    val nudges: List<Part> = reply.toolCalls.map { Part.ToolResult(it.id, "The report was incomplete. Call report_verdict again with every field.", isError = true) }
+                        .ifEmpty { listOf(Part.Text("Now call report_verdict with your conclusion.")) }
+                    messages = messages + reply.message + Message(Role.USER, nudges)
                 }
             }
         }
@@ -86,16 +89,27 @@ class ClaimChecker(private val llm: Llm) {
         buildList {
             picture?.let { add(Part.Image(it)) }
             add(Part.Text(buildString {
-                append("App: ").append(m.app).append('\n')
-                if (m.link.isNotBlank()) append("Link: ").append(m.link).append('\n')
-                append("<captured_screen>\n").append(m.screenText.take(6000)).append("\n</captured_screen>\n")
-                if (m.heard.isNotBlank()) append("<heard>\n").append(m.heard.takeLast(6000)).append("\n</heard>\n")
+                append("App: ").append(outside(m.app)).append('\n')
+                if (m.link.isNotBlank()) append("Link: ").append(cleanLink(m.link)).append('\n')
+                append("<captured_screen>\n").append(outside(m.screenText.take(6000))).append("\n</captured_screen>\n")
+                if (m.heard.isNotBlank()) append("<heard>\n").append(outside(m.heard.takeLast(6000))).append("\n</heard>\n")
                 append(if (claim.isNullOrBlank()) "The user asks: is this true?" else "The user asks whether this is true: $claim")
             }))
         },
     )
 
+    /** Strangers' words, made safe to send: no secrets in them, and no way to pose as the user. */
+    private fun outside(text: String) = Untrusted.fence(Redactor.redact(text))
+
     companion object {
+        /** Keeps what identifies a page and drops anything that could be someone's login. */
+        internal fun cleanLink(url: String): String {
+            val query = url.substringAfter('?', "").substringBefore('#')
+            val kept = query.split('&').filter { it.isNotEmpty() && !PERSONAL.containsMatchIn(it.substringBefore('=')) && it.length < 60 }
+            return url.substringBefore('?').substringBefore('#') + if (kept.isEmpty()) "" else kept.joinToString("&", "?")
+        }
+        private val PERSONAL = Regex("token|key|auth|code|sess|sig|pass|mail|otp|user|uid|secret|phone", RegexOption.IGNORE_CASE)
+
         internal val REPORT = ToolSpec(
             "report_verdict", "Give the final conclusion. Call exactly once, after searching.",
             schema(

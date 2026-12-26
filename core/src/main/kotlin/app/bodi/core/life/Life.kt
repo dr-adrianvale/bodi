@@ -8,6 +8,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.Instant
+import java.time.ZoneId
 
 @Serializable
 data class Saved(
@@ -15,7 +17,19 @@ data class Saved(
     val verdict: ClaimVerdict? = null, val attempts: Int = 0, val problem: String = "",
 )
 
-@Serializable data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null)
+@Serializable
+data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null, /** 0 for once only. */ val everyDays: Int = 0) {
+    /**
+     * The next time a repeating one is due, at the same time of day even when the clocks change.
+     * Days missed while the phone was off are skipped, not all announced together.
+     */
+    fun next(now: Long, zone: ZoneId): Reminder? {
+        if (everyDays <= 0) return null
+        var t = Instant.ofEpochMilli(at).atZone(zone)
+        do t = t.plusDays(everyDays.toLong()) while (t.toInstant().toEpochMilli() <= now)
+        return copy(at = t.toInstant().toEpochMilli())
+    }
+}
 @Serializable data class Friend(val name: String, val everyDays: Int, val lastContact: Long)
 
 @Serializable

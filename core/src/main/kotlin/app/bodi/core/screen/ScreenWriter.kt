@@ -21,7 +21,9 @@ class ScreenWriter(private val maxNodes: Int = 140, private val maxLabel: Int = 
         val shown = if (useful.size <= maxNodes) useful else prioritise(useful)
         var previousPlain = ""
         for (n in shown) {
-            val label = clean(if (codeScreen) Redactor.redactLoneCode(n.spokenLabel) else n.spokenLabel, maxLabel)
+            val secret = Redactor.isSecretField(n)
+            val said = if (secret) n.hint.ifBlank { n.description }.ifBlank { "password" } else n.spokenLabel
+            val label = clean(if (codeScreen) Redactor.redactLoneCode(said) else said, maxLabel)
             if (!n.actionable) {
                 // Containers often repeat their child's text; say it once.
                 if (label == previousPlain) continue
@@ -31,10 +33,10 @@ class ScreenWriter(private val maxNodes: Int = 140, private val maxLabel: Int = 
             }
             previousPlain = ""
             append('[').append(n.ref).append("] ").append(kind(n))
-            if (n.password) append(" \"").append(label).append("\" (private)")
+            if (secret) append(" \"").append(label).append("\" (private)")
             else if (label.isNotEmpty()) append(" \"").append(label).append('"')
             else append(" unlabelled").append(LabelGuesser.guess(n)?.let { " (maybe: $it)" } ?: " at ${zone(n, screen)}")
-            if (n.editable && !n.password && n.text.isBlank()) append(" empty")
+            if (n.editable && !secret && n.text.isBlank()) append(" empty")
             if (n.checkable) append(if (n.checked) " on" else " off")
             if (!n.enabled) append(" disabled")
             if (n.focused) append(" focused")

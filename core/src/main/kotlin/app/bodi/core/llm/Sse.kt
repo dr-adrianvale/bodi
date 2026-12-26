@@ -43,6 +43,8 @@ internal class Sse(private val client: OkHttpClient) {
                 val source = r.body!!.source()
                 while (true) {
                     val line = source.readUtf8Line() ?: break
+                    // Lines already received must not be spoken after "stop".
+                    ensureActive()
                     if (line.startsWith("data:")) onData(line.substring(5).trim())
                 }
             }

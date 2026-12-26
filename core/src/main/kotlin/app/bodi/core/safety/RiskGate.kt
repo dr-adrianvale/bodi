@@ -3,13 +3,15 @@ package app.bodi.core.safety
 import app.bodi.core.action.Step
 import app.bodi.core.screen.LabelGuesser
 import app.bodi.core.screen.ScreenSnapshot
+import app.bodi.core.screen.Selector
 import app.bodi.core.screen.UiNode
+import java.net.URI
 
 sealed interface Verdict {
     data object Go : Verdict
 
     /** Needs a yes. [question] is spoken to the user, so it names exactly what will happen. */
-    data class Ask(val question: String, val warning: String? = null) : Verdict
+    data class Ask(val question: String, val warning: String? = null, /** The whole message, so a change past what was read out is noticed too. */ val draft: String? = null) : Verdict
     data class No(val reason: String) : Verdict
 }
 
@@ -24,16 +26,16 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
     fun judge(step: Step, node: UiNode?, screen: ScreenSnapshot, userRequest: String): Verdict {
         // Leaving is always allowed; being stuck on a private screen helps nobody.
         if (step is Step.Press || step is Step.Wait || step is Step.OpenApp) return Verdict.Go
-        if (step is Step.OpenUrl) return judgeUrl(step.url)
+        if (step is Step.OpenUrl) return judgeUrl(step.url, userRequest)
 
         if (screen.packageName == ownPackage) return Verdict.No("I can't change my own settings. You can do that yourself.")
         if (privateApps.isSystemConsent(screen.packageName)) return Verdict.No("This is a permission screen, so it's your choice to make.")
-        if (privateApps.isPrivate(screen.packageName)) return Verdict.No("${screen.appName.ifBlank { "This app" }} is private, so I keep my hands off it. I can still read it aloud to you.")
+        if (privateApps.isPrivate(screen)) return Verdict.No("${screen.appName.ifBlank { "This app" }} is private, so I keep my hands off it. I can still read it aloud to you.")
         if (step is Step.Scroll) return Verdict.Go
 
         if (step is Step.Type) return when {
             node == null -> Verdict.No("There is no text box to type in.")
-            node.password || looksSecret(node) -> Verdict.No("I don't type passwords, PINs or card details. Please enter that yourself.")
+            Redactor.isSecretField(node) -> Verdict.No("I don't type passwords, PINs or card details. Please enter that yourself.")
             step.submit && !isSearch(node) -> ask(node, screen, userRequest, draft = step.text)
             else -> Verdict.Go
         }
@@ -43,14 +45,28 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
         return if (isConsequential(n, screen)) ask(n, screen, userRequest, Conversation.draft(screen)) else Verdict.Go
     }
 
-    private fun judgeUrl(url: String): Verdict {
+    private fun judgeUrl(url: String, request: String): Verdict {
         val scheme = url.substringBefore(':', "").lowercase()
         return when (scheme) {
-            "http", "https" -> Verdict.Go
+            "http", "https" -> judgeWeb(url, request)
             // These hand a number or a payment request to another app.
             "tel", "sms", "smsto", "mailto" -> Verdict.Ask("Open $url?")
             else -> Verdict.No("I only open web links.")
         }
+    }
+
+    /**
+     * Opening a page also tells its owner everything written in the address. Hidden instructions on a
+     * screen could use that to send out a private message, so a long address needs a yes.
+     */
+    private fun judgeWeb(url: String, request: String): Verdict {
+        val uri = runCatching { URI(url) }.getOrNull()
+        val host = uri?.host?.lowercase() ?: return Verdict.No("That web address doesn't look right.")
+        val path = uri.rawPath.orEmpty()
+        if (host in SEARCH_HOSTS && (path.length <= 1 || SEARCH_PATHS.any { path.startsWith(it) })) return Verdict.Go
+        val carriesData = uri.rawQuery != null || uri.rawUserInfo != null || uri.rawFragment != null || path.length > 80 || host.split('.').any { it.length > 24 }
+        val named = host.removePrefix("www.").let { h -> h in request.lowercase() || mentions(request, h.substringBefore('.')) }
+        return if (!carriesData || named) Verdict.Go else Verdict.Ask("Open a page on $host?", "Its address carries extra information.", url)
     }
 
     private fun ask(n: UiNode, screen: ScreenSnapshot, request: String, draft: String?): Verdict {
@@ -58,12 +74,27 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
         val recipient = Conversation.recipient(screen)
         if (!draft.isNullOrBlank() && (isSend(n) || n.editable)) {
             val to = recipient?.let { " to $it" } ?: " in ${screen.appName}"
-            val warning = if (recipient != null && !mentions(request, recipient)) "You didn't mention $recipient." else null
-            return Verdict.Ask("Send “${draft.trim().take(400)}”$to?", warning)
+            val warning = when {
+                recipient == null -> "I can't tell who will get this."
+                !mentions(request, recipient) -> "You didn't mention $recipient."
+                else -> null
+            }
+            val words = draft.trim().let { if (it.length > 400) it.take(400) + "…” and more, “" + it.takeLast(60) else it }
+            return Verdict.Ask("Send “$words”$to?", warning, draft)
         }
         if (label.isBlank()) return Verdict.Ask("Press an unnamed button in ${screen.appName}?", "The app doesn't say what this button does.")
-        val to = recipient?.takeIf { CALL.containsMatchIn(label) }?.let { " ($it)" }.orEmpty()
-        return Verdict.Ask("Press “${label.take(120)}”$to in ${screen.appName}?")
+        if (isAnswerToDialog(n, screen)) {
+            val about = screen.nodes.filter { !it.actionable && it.spokenLabel.isNotBlank() }.joinToString(" ") { it.spokenLabel }.take(200)
+            return Verdict.Ask("${if (about.isBlank()) "" else "It says: $about. "}Press “$label”?")
+        }
+        val row = rowOf(n, screen)
+        val beside = when {
+            row != null -> " next to “${row.take(80)}”"
+            recipient != null && CALL.containsMatchIn(label) -> " ($recipient)"
+            else -> ""
+        }
+        val several = if (row == null && Selector.of(n, screen).matches > 1) "There are several of these, and I can't tell which one this is." else null
+        return Verdict.Ask("Press “${label.take(120)}”$beside in ${screen.appName}?", several)
     }
 
     private fun isSend(n: UiNode) = SEND.containsMatchIn(n.spokenLabel) || "send" in idWords(n)
@@ -71,20 +102,31 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
     private fun isConsequential(n: UiNode, screen: ScreenSnapshot): Boolean {
         val label = n.spokenLabel
         if (label.isNotBlank()) {
-            val words = label.lowercase().split(NOT_WORD).filter { it.isNotEmpty() }
-            val head = words.take(5).joinToString(" ")
-            // A chat preview that merely contains "send" is not a send button; real buttons are short,
-            // or put the verb first ("Pay $20 with Visa").
-            val isRow = " · " in label && words.size > 5
-            if (!isRow && RISKY.containsMatchIn(head)) return true
-            if (isRow && RISKY.containsMatchIn(words.take(1).joinToString())) return true
+            val parts = label.split(" · ")
+            if (parts.any { saysRisky(it, alone = parts.size == 1) } || isAnswerToDialog(n, screen)) return true
         }
+        if (LabelGuesser.guess(n)?.let { RISKY.containsMatchIn(it) } == true) return true
         if (idWords(n).any { it in RISKY_IDS }) return true
         // An icon nobody named, next to a message that is written and ready to go.
         return label.isBlank() && LabelGuesser.guess(n) == null && Conversation.draft(screen) != null
     }
 
-    private fun looksSecret(n: UiNode) = SECRET.containsMatchIn("${n.hint} ${n.description} ${n.shortId.replace('_', ' ')}")
+    /**
+     * Is this wording a button that does something? A chat preview that merely contains "send" is not,
+     * so within a row of several texts only a short text, or one that starts with the verb, counts.
+     */
+    private fun saysRisky(text: String, alone: Boolean): Boolean {
+        val words = text.lowercase().split(NOT_WORD).filter { it.isNotEmpty() }
+        val heads = if (alone || words.size <= 4) words.take(5) else words.take(1)
+        return RISKY.containsMatchIn(heads.joinToString(" "))
+    }
+
+    /** "OK" says nothing by itself. Beside a "Cancel", it is the yes to whatever the dialog asks. */
+    private fun isAnswerToDialog(n: UiNode, screen: ScreenSnapshot): Boolean {
+        val label = n.spokenLabel.trim().lowercase()
+        return label in YES_WORDS || (label in AGREE_WORDS && screen.nodes.any { it.clickable && it.spokenLabel.trim().lowercase() in REFUSE_WORDS })
+    }
+
     private fun isSearch(n: UiNode) = SEARCH.containsMatchIn("${n.hint} ${n.description} ${n.shortId.replace('_', ' ')}")
     private fun idWords(n: UiNode) = n.shortId.replace(CAMEL, "$1_$2").lowercase().split('_', '-', '.')
 
@@ -93,23 +135,36 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
         return name.lowercase().split(NOT_WORD).any { it.length > 1 && it in asked }
     }
 
-    private companion object {
-        val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
-        val CAMEL = Regex("([a-z])([A-Z])")
+    companion object {
+        /** The words beside a repeated button, such as the name in a call list. Null if it is the only one. */
+        internal fun rowOf(n: UiNode, screen: ScreenSnapshot): String? {
+            if (Selector.of(n, screen).matches < 2) return null
+            return screen.nodes.filter {
+                it.ref != n.ref && !it.scrollable && it.bounds.height < screen.height / 3 && n.bounds.centerY in it.bounds.top until it.bounds.bottom &&
+                    it.spokenLabel.isNotBlank() && it.spokenLabel != n.spokenLabel
+            }.maxByOrNull { it.spokenLabel.length }?.spokenLabel
+        }
+
+        private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+        private val CAMEL = Regex("([a-z])([A-Z])")
 
         // English plus the most common wording in Spanish, French, Portuguese, German and Italian.
-        val RISKY = Regex(
+        private val RISKY = Regex(
             "(^| )(send|post|publish|tweet|reply all|share|forward|pay|buy|purchase|order|checkout|check out|subscribe|donate|tip|transfer|withdraw|deposit|" +
-                "book|reserve|bid|delete|remove|erase|clear|discard|reset|uninstall|install|format|block|report|unfriend|unfollow|leave|" +
+                "book|reserve|bid|delete|remove|erase|trash|move to bin|empty bin|clear|discard|reset|uninstall|install|format|block|report|unfriend|unfollow|leave|" +
                 "call|dial|video call|voice call|confirm|submit|accept|agree|approve|authori[sz]e|allow|grant|sign out|log out|logout|" +
                 "deactivate|close account|turn off protection|go live|place order|start trial|" +
                 "enviar|publicar|pagar|comprar|borrar|eliminar|llamar|aceptar|confirmar|envoyer|publier|payer|acheter|supprimer|appeler|" +
                 "accepter|confirmer|ligar|excluir|apagar|aceitar|senden|bezahlen|kaufen|löschen|anrufen|bestätigen|invia|paga|compra|elimina|chiama|conferma)( |$)",
         )
-        val SEND = Regex("(^|\\W)(send|post|reply|submit|enviar|envoyer|senden|invia)(\\W|$)", RegexOption.IGNORE_CASE)
-        val CALL = Regex("(^|\\W)(call|dial|llamar|appeler|ligar|anrufen|chiama)(\\W|$)", RegexOption.IGNORE_CASE)
-        val RISKY_IDS = setOf("send", "pay", "buy", "purchase", "checkout", "order", "delete", "submit", "post", "publish", "call", "confirm", "transfer", "uninstall")
-        val SECRET = Regex("\\b(password|passcode|pin|otp|cvv|cvc|card number|security code|one[- ]time|ssn|social security|contraseña|mot de passe|passwort|senha)\\b", RegexOption.IGNORE_CASE)
-        val SEARCH = Regex("\\b(search|find|query|url|address bar|buscar|rechercher|suche|pesquisar|cerca)\\b", RegexOption.IGNORE_CASE)
+        private val SEND = Regex("(^|\\W)(send|post|reply|submit|enviar|envoyer|senden|invia)(\\W|$)", RegexOption.IGNORE_CASE)
+        private val CALL = Regex("(^|\\W)(call|dial|llamar|appeler|ligar|anrufen|chiama)(\\W|$)", RegexOption.IGNORE_CASE)
+        private val RISKY_IDS = setOf("send", "pay", "buy", "purchase", "checkout", "order", "delete", "submit", "post", "publish", "call", "confirm", "transfer", "uninstall", "trash", "remove", "discard", "erase", "block", "logout", "signout")
+        private val YES_WORDS = setOf("yes", "sí", "oui", "ja", "sim")
+        private val AGREE_WORDS = setOf("ok", "okay", "continue", "proceed", "done", "aceptar", "continuar", "continuer", "weiter")
+        private val REFUSE_WORDS = setOf("cancel", "no", "not now", "no thanks", "later", "go back", "cancelar", "annuler", "abbrechen", "nein", "non", "annulla")
+        private val SEARCH_HOSTS = setOf("google.com", "www.google.com", "maps.google.com", "youtube.com", "www.youtube.com", "m.youtube.com", "www.bing.com", "duckduckgo.com", "en.wikipedia.org")
+        private val SEARCH_PATHS = listOf("/search", "/maps", "/results", "/watch", "/wiki/", "/shorts/")
+        private val SEARCH = Regex("\\b(search|find|query|url|address bar|buscar|rechercher|suche|pesquisar|cerca)\\b", RegexOption.IGNORE_CASE)
     }
 }
