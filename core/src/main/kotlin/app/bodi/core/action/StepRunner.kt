@@ -98,9 +98,26 @@ class StepRunner(
                 return stop("step $n: ${name(step)} did not work")
             }
             done += DoneStep(step, selector, gated)
-            now = if (step is Step.Wait) phone.screen() else phone.settle(before)
+            now = when (step) {
+                is Step.Wait -> phone.screen()
+                is Step.OpenApp -> opened(step.name, before)
+                else -> phone.settle(before)
+            }
         }
         return BatchResult(done, now, null)
+    }
+
+    /**
+     * An app starting cold first leaves the old screen up, then shows an empty one. Sending either to the
+     * model wastes a whole trip, so this waits a moment for something to read.
+     */
+    private suspend fun opened(name: String, before: ScreenSnapshot): ScreenSnapshot {
+        var s = phone.settle(before)
+        val wasOpen = before.appName.contains(name, true)
+        var waited = 0L
+        while (waited < APP_OPENS_MS && ((!wasOpen && s.packageName == before.packageName) || s.allText.isBlank())) { delay(100); waited += 100; s = phone.screen() }
+        // What appears first is often only half of it.
+        return if (waited == 0L) s else phone.settle(s, 600)
     }
 
     /** Null once it has happened, or else why it stopped waiting. */
@@ -167,4 +184,6 @@ class StepRunner(
         is Step.OpenApp -> "opening ${step.name} (is it installed?)"
         else -> step::class.simpleName!!.lowercase()
     }
+
+    private companion object { const val APP_OPENS_MS = 4_000L }
 }

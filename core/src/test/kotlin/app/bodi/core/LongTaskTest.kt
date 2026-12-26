@@ -205,6 +205,13 @@ class LongTaskTest {
         assertTrue("is still there after 5 seconds" in llm.asked[1].allText())
         phone.now = screen("a", node(0, "Finished", click = false)); testScheduler.advanceTimeBy(2_000); runCurrent(); assertEquals(3, llm.asked.size); assertFalse(b.busy)
     }
+    @Test fun aSlowAppIsReadOnlyOnceItHasSomethingToRead() = runTest {
+        val old = screen("launcher", node(0, "Phone")); val phone = FakePhone(old)
+        phone.onOpen["shop"] = { phone.beforeScreen = { phone.now = when { testScheduler.currentTime < 500 -> old; testScheduler.currentTime < 1200 -> screen("shop"); else -> screen("shop", node(0, "Basket")) } }; old }
+        val llm = FakeLlm(act("""{"do":"open_app","app":"Shop"}"""), text("It's open."))
+        bodi(phone, llm).hear("have a look round the shop for me"); runCurrent(); testScheduler.advanceTimeBy(2_000); runCurrent()
+        assertTrue("Basket" in llm.asked[1].allText()); assertEquals(2, llm.asked.size)
+    }
     @Test fun notesMakeRoomForNewerOnes() {
         var u = Unfinished(request = "r"); repeat(10) { u = u.noting("$it" + "x".repeat(2_000)) }
         assertTrue(u.notes.sumOf { it.length } <= 9_000); assertTrue(u.notes.last().startsWith("9")); assertEquals(4, u.notes.size)
