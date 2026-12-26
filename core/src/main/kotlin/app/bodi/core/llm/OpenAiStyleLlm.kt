@@ -2,6 +2,7 @@ package app.bodi.core.llm
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -27,6 +28,7 @@ class OpenAiStyleLlm(
     private val fastModel: String,
     private val deepModel: String = fastModel,
     client: OkHttpClient = Sse.defaultClient,
+    private val dialect: Dialect = Dialect.PLAIN,
 ) : Llm {
     private val url = baseUrl.trimEnd('/') + "/chat/completions"
     private val sse = Sse(client)
@@ -40,8 +42,15 @@ class OpenAiStyleLlm(
     }
 
     internal fun body(r: Request): JsonObject = buildJsonObject {
-        put("model", if (r.tier == Tier.FAST) fastModel else deepModel)
+        val model = if (r.tier == Tier.FAST) fastModel else deepModel
+        put("model", model)
         put("stream", true)
+        when (dialect) {
+            // OpenAI accepts tools in this format only with reasoning off.
+            Dialect.OPENAI -> put("reasoning_effort", if (r.tools.isNotEmpty()) "none" else "low")
+            Dialect.GEMINI -> put("reasoning_effort", if (r.tier == Tier.FAST) "low" else "medium")
+            else -> {}
+        }
         putJsonArray("messages") {
             addJsonObject { put("role", "system"); put("content", r.system) }
             r.messages.forEach { m ->
@@ -49,12 +58,15 @@ class OpenAiStyleLlm(
                     put("role", "assistant")
                     val text = m.parts.filterIsInstance<Part.Text>().joinToString("") { it.text }
                     if (text.isEmpty()) put("content", JsonNull) else put("content", text)
+                    // A router may pick another model next time, and one model's reasoning means nothing to another.
+                    if (dialect == Dialect.OPENROUTER && !model.startsWith("openrouter/")) m.parts.firstNotNullOfOrNull { it as? Part.Opaque }?.let { put("reasoning_details", it.json) }
                     val calls = m.parts.filterIsInstance<Part.ToolCall>()
                     if (calls.isNotEmpty()) putJsonArray("tool_calls") {
                         calls.forEach { c ->
                             addJsonObject {
                                 put("id", c.id); put("type", "function")
                                 putJsonObject("function") { put("name", c.name); put("arguments", c.input.toString()) }
+                                c.extra?.let { put("extra_content", it) }
                             }
                         }
                     }
@@ -84,45 +96,71 @@ class OpenAiStyleLlm(
             r.tools.forEach { t ->
                 addJsonObject {
                     put("type", "function")
-                    putJsonObject("function") { put("name", t.name); put("description", t.description); put("parameters", t.schema) }
+                    putJsonObject("function") { put("name", t.name); put("description", t.description); put("parameters", if (dialect == Dialect.GEMINI) plain(t.schema) else t.schema) }
                 }
             }
         }
     }
 
+    /** Gemini knows a smaller set of schema words. Bodi checks every argument itself, so nothing is lost. */
+    private fun plain(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.filterKeys { it != "additionalProperties" }.mapValues { plain(it.value) })
+        is JsonArray -> JsonArray(e.map(::plain))
+        else -> e
+    }
+
     internal class Reader(private val onText: (String) -> Unit) {
-        private class Call { var id = ""; var name = ""; val args = StringBuilder() }
+        private class Call { var id = ""; var name = ""; var extra: JsonElement? = null; val args = StringBuilder() }
 
         private val text = StringBuilder()
-        private val calls = sortedMapOf<Int, Call>()
+        private val calls = ArrayList<Call>()
+        private val current = HashMap<Int, Call>()
+        private val reasoning = ArrayList<JsonObject>()
         private var finish: String? = null
         private var ended = false
         private var input = 0; private var output = 0
 
         fun accept(data: String) {
             if (data == "[DONE]") { ended = true; return }
-            val e = runCatching { Json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+            val whole = runCatching { Json.parseToJsonElement(data) }.getOrNull()
+            // Gemini wraps an error in a list.
+            val e = (whole as? JsonArray)?.firstOrNull() as? JsonObject ?: whole as? JsonObject ?: return
             if (e["error"] is JsonObject) throw LlmException("The AI service is having trouble. Try again in a moment.", retryable = true)
             (e["usage"] as? JsonObject)?.let { u -> input = u.int("prompt_tokens") ?: input; output = u.int("completion_tokens") ?: output }
             val choice = (e["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
             choice.str("finish_reason")?.let { finish = it }
             val d = choice["delta"] as? JsonObject ?: return
             d.str("content")?.takeIf { it.isNotEmpty() }?.let { text.append(it); onText(it) }
+            (d["reasoning_details"] as? JsonArray)?.forEach { (it as? JsonObject)?.let(::reason) }
             (d["tool_calls"] as? JsonArray)?.forEachIndexed { i, t ->
                 val o = t as? JsonObject ?: return@forEachIndexed
-                val c = calls.getOrPut(o.int("index") ?: i) { Call() }
-                o.str("id")?.let { c.id = it }
+                val index = o.int("index") ?: i
+                val id = o.str("id").orEmpty()
+                // Some servers give every call the same number, so a new id also starts a new call.
+                val c = current[index]?.takeIf { id.isEmpty() || it.id.isEmpty() || it.id == id } ?: Call().also { calls += it; current[index] = it }
+                if (id.isNotEmpty()) c.id = id
+                o["extra_content"]?.takeIf { it is JsonObject }?.let { c.extra = it }
                 (o["function"] as? JsonObject)?.let { f -> f.str("name")?.let { c.name = it }; f.str("arguments")?.let { c.args.append(it) } }
             }
+        }
+
+        /** Reasoning arrives in pieces and has to be sent back whole. */
+        private fun reason(o: JsonObject) {
+            val last = reasoning.lastOrNull()
+            if (last == null || o["type"] != last["type"] || o["index"] != last["index"]) { reasoning += o; return }
+            reasoning[reasoning.lastIndex] = JsonObject(
+                last + o.filterValues { it !is JsonNull }.mapValues { (k, v) -> if (k in PIECES) JsonPrimitive(last.str(k).orEmpty() + o.str(k).orEmpty()) else v },
+            )
         }
 
         fun reply(): Reply {
             if (!ended && finish == null) throw LlmException("The connection dropped before I got an answer.", retryable = true)
             val parts = ArrayList<Part>()
+            if (reasoning.isNotEmpty()) parts += Part.Opaque(JsonArray(reasoning))
             if (text.isNotEmpty()) parts += Part.Text(text.toString())
-            calls.forEach { (i, c) ->
+            calls.forEachIndexed { i, c ->
                 val args = if (c.args.isBlank()) JsonObject(emptyMap()) else runCatching { Json.parseToJsonElement(c.args.toString()).jsonObject }.getOrNull()
-                parts += Part.ToolCall(c.id.ifEmpty { "call_$i" }, c.name, args ?: buildJsonObject { put(ClaudeLlm.INVALID, c.args.toString()) })
+                parts += Part.ToolCall(c.id.ifEmpty { "call_$i" }, c.name, args ?: buildJsonObject { put(ClaudeLlm.INVALID, c.args.toString()) }, c.extra)
             }
             return Reply(
                 Message(Role.ASSISTANT, parts),
@@ -135,6 +173,8 @@ class OpenAiStyleLlm(
                 inputTokens = input, outputTokens = output,
             )
         }
+
+        private companion object { val PIECES = setOf("text", "summary", "data") }
 
         private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull
         private fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull

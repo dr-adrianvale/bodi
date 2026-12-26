@@ -56,15 +56,19 @@ internal class Sse(private val client: OkHttpClient) {
         }
     }
 
-    private fun failure(code: Int, body: String) = when (code) {
-        401, 403 -> LlmException("Your AI key isn't being accepted. Please check it in Bodi's settings.", false)
-        404 -> LlmException("The AI model set in Bodi's settings wasn't found.", false)
-        429 -> LlmException("The AI service says we've asked too much for now. Try again in a minute.", true)
-        in 500..599 -> LlmException("The AI service is having trouble. Try again in a moment.", true)
+    private fun failure(code: Int, body: String) = when {
+        // Gemini answers a wrong key with 400, not 401.
+        code == 401 || code == 403 || (code == 400 && BAD_KEY.containsMatchIn(body)) ->
+            LlmException("Your AI key isn't being accepted. Please check it in Bodi's settings.", false)
+        code == 402 || (code == 429 && "insufficient_quota" in body) -> LlmException("Your AI account has no credit left.", false)
+        code == 404 -> LlmException("The AI model set in Bodi's settings wasn't found.", false)
+        code == 429 -> LlmException("The AI service says we've asked too much for now. Try again in a minute.", true)
+        code in 500..599 -> LlmException("The AI service is having trouble. Try again in a moment.", true)
         else -> LlmException("The AI service couldn't handle that request.", false, IOException("HTTP $code ${body.take(500)}"))
     }
 
     companion object {
+        private val BAD_KEY = Regex("api[ _]key", RegexOption.IGNORE_CASE)
         private val JSON = "application/json".toMediaType()
 
         /** One shared, pre-warmed client: a reused connection saves a full TLS handshake per step. */

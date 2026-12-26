@@ -10,7 +10,8 @@ sealed interface Part {
     /** [raw] keeps the provider's own form (with citations) so history is replayed byte for byte. */
     data class Text(val text: String, val raw: JsonElement? = null) : Part
     data class Image(val picture: Picture) : Part
-    data class ToolCall(val id: String, val name: String, val input: JsonObject) : Part
+    /** [extra] is the provider's own note on the call. Some refuse the next step unless it comes back unchanged. */
+    data class ToolCall(val id: String, val name: String, val input: JsonObject, val extra: JsonElement? = null) : Part
     data class ToolResult(val callId: String, val text: String, val picture: Picture? = null, val isError: Boolean = false) : Part
 
     /** Something only the provider understands. It must be sent back exactly as it came. */
