@@ -1,10 +1,10 @@
 # Plan
 
-## Three stages
+## Where it stands
 
 **Stage 1: works on one phone (done).** Voice, screen reading, tasks with confirmation, WhatsApp and SMS, fact-checks, saved videos with research, reminders, check-ins, scam check, teaching mode.
 
-**Stage 2: proven (this version, part done).**
+**Stage 2: proven (part done).** Continues alongside version 3.
 
 - [x] Every change tested on a real Android system, versions 11 and 14, in an emulator
 - [x] Speed measured on the phone itself, and shown to the user
@@ -14,14 +14,43 @@
 - [ ] Tested with blind users alongside TalkBack
 - [ ] Languages. The model is told to answer in the user's language, but quick requests and Bodi's own phrases are English only
 
-**Next, in order of what the [research](RESEARCH.md#where-this-is-heading) supports**
+## Version 3: the phone, without needing to see or touch it
 
-1. Papers and letters: point the camera at a bill or form and hear what it says, what it wants and by when.
-2. Routines: "when I say good morning, read what I missed, the weather and my reminders".
-3. A caregiver's view, agreed to by both people, for someone new to phones.
-4. Glasses: hear and speak through any Bluetooth glasses first, then the camera on Ray-Ban Meta.
+Everything asked for, in the order it will be built. Each step ships on its own, tested on real Android.
 
-**Stage 3: a product.** Accessibility-tool review and Play listing, a hosted option so nobody needs an AI key, a caregiver mode, and app partnerships through Android's AppFunctions.
+| | Step | Done when |
+|---|---|---|
+| ✅ | **Quicker everyday requests.** Apps open before the sentence is over, and the AI service is connected while you are still speaking | Measured below |
+| ✅ | **More without an AI key.** Any installed app by name, even misheard, search inside well-known apps, directions, timers, alarms, torch, volume, battery, time | Works with no key set |
+| ✅ | **Several things at once.** Fact checks and saved videos carry on while Bodi does the next thing you ask | A check finishes while another app is opened |
+| ☐ | **Quicker with small models.** Less thinking and shorter history are done. Acting on the first step while the rest is still being written is next | First action under 1.5 s, measured with a small Gemini model |
+| ☐ | **A home inside Bodi.** Saved videos with their verdicts, reminders, history, people, settings | Everything Bodi knows can be seen, corrected and deleted |
+| ☐ | **The whole phone by voice, for blind people.** Calls, reading and answering messages, moving through any screen, never a step that needs sight | Ten everyday tasks finished with the screen covered, by blind testers |
+| ☐ | **"Hey Bodi", for one voice only.** Woken by the owner, deaf to everyone else. If it keeps failing, fingerprint or face unlock, then record the voice again. Everything stays on the phone | The targets below |
+| ☐ | **Sharper voice and better listening.** More natural voices, noisy rooms, accents, more languages | Chosen by listeners in a blind comparison |
+| ☐ | **Papers and letters.** Point the camera at a bill or a form and hear what it says, what it wants and by when | |
+| ☐ | **Routines.** "When I say good morning, read what I missed and my reminders" | |
+| ☐ | **Caregiver mode.** Help from a family member, agreed to by both people | |
+| ☐ | **A hosted option,** so nobody needs an AI key | |
+| ☐ | **Play Store.** Accessibility-tool review and listing, and app partnerships through Android's AppFunctions | |
+
+### Targets for "Hey Bodi"
+
+| | Target |
+|---|---|
+| From the last word to listening | under 300 ms |
+| Someone else's voice accepted | under 1 in 100 tries |
+| The owner refused in a quiet room | under 1 in 20 tries |
+| Woken by mistake | less than once a day |
+| Battery | under 3% a day |
+
+These are goals, to be tested with real voices before any claim is made. A voice alone can be recorded or copied, so it is never enough for paying or sending: those still need a yes, and later a fingerprint or face. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does both wake words and telling voices apart on Android, and is the starting point.
+
+## Version 4: beyond the phone
+
+Reserved, not started: **computer, Ray-Ban Meta and other smart glasses, smartwatch, TV, fridge and other smart home devices.**
+
+The brain is already separate from Android: `core` is plain Kotlin that knows nothing about phones, and each device would supply its own eyes, hands and voice. The order follows how open each one is: Bluetooth glasses as a headset first, then computer, watch, smart home through Matter, camera glasses, TV.
 
 ## How it gets fast
 
@@ -46,6 +75,8 @@ Quick requests on GitHub's emulators, which are slower than most phones. Time is
 | "Open settings" | 1 to 48 ms | 1.8 to 5.0 s, mostly the app starting |
 | "Tap connected devices" | 164 to 332 ms (Android 14 only) | – |
 | "Read the screen" | – | 0.3 to 1.2 s |
+
+Opening an app once Bodi knows the phone's apps takes 5 to 7 ms of its own work. The rest is waiting for the speech recogniser to decide you have finished, which version 0.5 no longer does for app names, and the app itself starting. How much this saves on a real phone is not measured yet.
 
 A reminder set for one minute later arrived 13 to 32 ms late. Opening an app beats the 100 ms target; finding and tapping a button does not yet, there. New tasks, which need a model, have not been measured.
 

@@ -21,17 +21,18 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
 | "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
 | "Show me how to send a photo" | Points at each button and waits while *you* press it |
+| "Set a timer for 10 minutes" · "Search YouTube for jollof rice" · "Torch on" | Done at once, with no AI key |
 | Anything else | Works it out, and listens to you while it does |
 
 <img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab, and reading the Settings screen aloud" width="100%">
 
-> **Status: stage 2 of 3, early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. It still needs time on real phones, with real people. See the [plan](docs/PLAN.md).
+> **Status: early, but tested.** Every change runs on Android 11 and 14 emulators as well as in unit tests. It still needs time on real phones, with real people. See the [plan](docs/PLAN.md).
 
 ## Fast, because it avoids asking
 
 Most phone agents send a screenshot to a model for every tap. Bodi tries not to ask at all:
 
-1. **Reflexes.** Common requests are understood on the phone, with no model and no network.
+1. **Reflexes.** Common requests are understood on the phone, with no model and no network. An app starts opening before you finish the sentence.
 2. **Muscle memory.** A task that worked once is replayed the next time, even with a different name or search.
 3. **Several steps per reply.** For something new, the model plans ahead and each step is checked against the live screen.
 4. **Text, not pictures.** The screen is sent as a short description.
@@ -52,7 +53,7 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 1. On your phone, open the [latest release](https://github.com/dr-adrianvale/bodi/releases), download the `.apk` and open it. Android will ask you to allow installs from your browser.
 2. Open Bodi and follow the checklist. If Android greys out the accessibility switch, go to **Settings → Apps → Bodi → ⋮ → Allow restricted settings**.
 3. Allow **Alarms and reminders** when Bodi asks, so reminders arrive on the minute.
-4. Connect an AI under **Think**. Bodi checks the key before saving it. Reading, messages, reminders and scam checks work without one.
+4. Connect an AI under **Think**. Bodi checks the key before saving it. Opening and searching apps, reading, messages, timers, reminders and scam checks work without one.
 
 | Service | Cost | Checks facts with |
 |---|---|---|
@@ -83,6 +84,13 @@ core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
   llm/      Claude, Gemini, OpenAI, OpenRouter and others, streaming
 app/    Android. Screen access, voice, glass overlay, reminders.
 ```
+
+## Roadmap
+
+- **Version 3, under way:** the whole phone by voice for blind people, "Hey Bodi" that answers only to its owner, a home inside the app, several things at once, sharper voices, caregiver mode, Play Store.
+- **Version 4, reserved:** computer, smart glasses, smartwatch, TV and smart home.
+
+The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 [Research](docs/RESEARCH.md) · [Plan](docs/PLAN.md) · [Design](docs/DESIGN.md)
 

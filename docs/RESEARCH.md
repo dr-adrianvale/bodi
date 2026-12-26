@@ -47,6 +47,30 @@ Added 26 December 2026, from search summaries. The same caution applies.
 | A 2026 study found blind users finished tasks faster with [spoken summaries and commands](https://arxiv.org/html/2605.09803v1) than with TalkBack alone, but still hit gaps | The approach works. Testing with blind people is the most useful next step |
 | Meta's [glasses toolkit](https://developers.meta.com/wearables/faq/) reached 1.0 with camera and microphone access, but it is unclear whether apps can be published yet | Possible for testing. Worth it once the phone version is loved |
 
+## What could make Bodi hard to copy
+
+OpenAI, Google and Meta have better models and more money. Anything that is only a feature, they can add. These are harder:
+
+| Edge | Why a big lab would struggle | State |
+|---|---|---|
+| **Works with any AI, or none** | Each lab has to sell its own model | Built |
+| **Says "this looks like a scam"** about ads and videos, with sources | Google and Meta earn from the ads and videos being judged | Built |
+| **Does it with you, not only for you** | Teaching someone to need you less is a poor fit for a business built on use | Built |
+| **Made with blind and first-time users** from the start | They are treated as a setting, not the customer. It is also the route through Play's rules | Needs testers |
+| **Learned routes** that get quicker the more it is used, on the phone | Grows with each person and does not transfer | Built |
+| **Works on ordinary phones** | Google's version is on recent flagships, in five countries | Android 10 and up |
+
+### Ideas, ranked by help given against effort
+
+1. **Papers and letters:** what does this bill want, and by when? Reads, explains, sets the reminder.
+2. **"Is this call or message really them?"** Walks through a check before any money moves.
+3. **Finish the form:** asks the questions aloud, one at a time, and fills in the boxes. You press submit.
+4. **While you were away:** says what changed and what needs an answer, with replies drafted.
+5. **Do that again every Friday:** any task done once becomes a routine.
+6. **Subtitles for life:** a video or a voice note in another language, explained in yours.
+
+The first three are in the plan or next to it, because they help most the people with the fewest alternatives.
+
 **What makes a company of it is evidence, not more features:** people who still use Bodi after two weeks, and one group who would be upset to lose it.
 
 ## Before calling it a startup
