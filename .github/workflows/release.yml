@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 puts an installable app on the Releases page.
+# A new tag such as v0.2.0, pushed or made by publishing a release on GitHub, puts an installable app on the Releases page.
 on:
   push:
     tags: ["v*"]
@@ -25,5 +25,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mv app/build/outputs/apk/debug/app-debug.apk "Bodi-${GITHUB_REF_NAME#v}.apk"
-          gh release create "$GITHUB_REF_NAME" "Bodi-${GITHUB_REF_NAME#v}.apk" --prerelease --title "Bodi ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE.md
+          version="${GITHUB_REF_NAME#v}"
+          mv app/build/outputs/apk/debug/app-debug.apk "Bodi-$version.apk"
+          # Publishing on the website makes the release first, and the tag that starts this job.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --prerelease --title "Bodi $version" --notes ""
+          gh release edit "$GITHUB_REF_NAME" --prerelease --title "Bodi $version" --notes-file docs/RELEASE.md
+          gh release upload "$GITHUB_REF_NAME" "Bodi-$version.apk" --clobber
