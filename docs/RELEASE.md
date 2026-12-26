@@ -1,17 +1,16 @@
-Bodi 0.2.0 is an early test version for Android 10 and newer.
+Bodi 0.3.0 is an early test version for Android 10 and newer.
 
-**Install:** on your phone, download the `.apk` below and open it. If you have an older Bodi, uninstall it first. That clears what it saved.
+**Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it.
 
 **New**
-- Saving a video also looks at the video, not only its caption
-- Ask "how fast are you?" for real timings from your phone
-- Every change is now tested on Android 11 and 14
+- Use your own Gemini, OpenAI or OpenRouter key, as well as Claude. Bodi checks the key and says what is wrong with it
+- Hide the card with its Hide button or a swipe down. Tap the orb to bring it back
+- Choose Bodi's voice in the app, or say "change your voice"
 
 **Fixed**
-- Bodi crashed when it was switched on
-- Reminders could fail to arrive
-- Texts stopped with "the chat didn't open" when the messaging app was slow to start
-- The question before sending now names the person
-- Text is easier to read over white apps, and the orb moves out of the way of the card
+- The card could stay on screen and cover other apps
+- A wrong Gemini key gave a confusing message
 
-**Not tested yet:** real phones, TikTok, and TalkBack.
+**Good to know:** only Claude can check facts online for now. With the others, Bodi says when something was not checked.
+
+**Not tested yet:** a full task with a real key from each service, TikTok, and TalkBack.

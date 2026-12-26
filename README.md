@@ -51,7 +51,15 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 1. On your phone, open the [latest release](https://github.com/dr-adrianvale/bodi/releases), download the `.apk` and open it. Android will ask you to allow installs from your browser.
 2. Open Bodi and follow the checklist. If Android greys out the accessibility switch, go to **Settings → Apps → Bodi → ⋮ → Allow restricted settings**.
 3. Allow **Alarms and reminders** when Bodi asks, so reminders arrive on the minute.
-4. Add a [Claude](https://platform.claude.com) key, or any OpenAI-style service. Reading, messages, reminders and scam checks work without one.
+4. Connect an AI under **Think**. Bodi checks the key before saving it. Reading, messages, reminders and scam checks work without one.
+
+| Service | Cost | Checks facts online |
+|---|---|---|
+| [Claude](https://platform.claude.com/settings/keys) | Paid | Yes |
+| [Gemini](https://aistudio.google.com/apikey) | Free plan with daily limits. Google may use what is sent on it to improve its products | No |
+| [OpenAI](https://platform.openai.com/api-keys) | Paid | No |
+| [OpenRouter](https://openrouter.ai/settings/keys) | Free and paid models | No |
+| Any OpenAI-style address | Up to you | No |
 
 These are test builds: to move to a newer one you may have to uninstall first, which clears what Bodi has saved.
 
@@ -71,7 +79,7 @@ core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
   agent/    the model loop, learned routes, teaching mode
   safety/   what may be pressed, what is private
   claims/   fact-checks, research, scam signs
-  llm/      Claude and OpenAI-style services, streaming
+  llm/      Claude, Gemini, OpenAI, OpenRouter and others, streaming
 app/    Android. Screen access, voice, glass overlay, reminders.
 ```
 
@@ -79,4 +87,4 @@ app/    Android. Screen access, voice, glass overlay, reminders.
 
 ## Privacy
 
-There is no Bodi server. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.

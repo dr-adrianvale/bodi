@@ -54,6 +54,7 @@ A reminder set for one minute later arrived 13 to 32 ms late. Opening an app bea
 
 ## Decisions
 
-- **Claude Haiku 5.5 drives the phone, Claude Opus 5.6 researches.** One is picked for speed and cost, the other for judgement. Both can be changed in settings, and any OpenAI-style service works.
+- **Claude Haiku 5.5 drives the phone, Claude Opus 5.6 researches.** One is picked for speed and cost, the other for judgement. Both can be changed in settings.
+- **People bring the AI they have.** Gemini, OpenAI and OpenRouter share one format but differ where it matters: Gemini rejects a second step without its signature, OpenAI takes tools only with reasoning off, and OpenRouter wants its reasoning back. Each difference has a test.
 - **Not declared as an accessibility tool yet.** The flag is a promise to users and to Google. It comes after testing with disabled people, in stage 3.
 - **No accounts and no Bodi server.** Data stays on the phone, apart from what goes to the AI service the user chose.
