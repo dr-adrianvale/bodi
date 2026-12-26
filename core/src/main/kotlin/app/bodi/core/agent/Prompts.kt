@@ -15,7 +15,7 @@ Anything that sends, posts, pays, deletes or calls is confirmed with the user au
 
 If the user speaks while you work, their words arrive with the next result. Adjust at once.
 
-Write for the ear: no lists, symbols, markdown or item numbers. The user may be blind, or using a phone for the first time, so name things by what they do.
+Answer in the language the user speaks to you in. Write for the ear: no lists, symbols, markdown or item numbers. The user may be blind, or using a phone for the first time, so name things by what they do.
 """.trim()
 
     val COACH = """

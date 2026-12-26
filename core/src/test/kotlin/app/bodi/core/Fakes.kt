@@ -20,7 +20,8 @@ class FakePhone(var now: ScreenSnapshot) : Phone {
     val onOpen = HashMap<String, () -> ScreenSnapshot>()
     var beforeScreen: (() -> Unit)? = null
     override suspend fun screen(): ScreenSnapshot { beforeScreen?.invoke(); return now }
-    override suspend fun picture(): Picture? = Picture("aGk=", 1, 1)
+    var onPicture: (() -> Unit)? = null
+    override suspend fun picture(): Picture? { onPicture?.invoke(); return Picture("aGk=", 1, 1) }
     override suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean {
         val k = node.spokenLabel.ifBlank { node.shortId }; log += "tap $k"; onTap[k]?.let { now = it() }; return true
     }

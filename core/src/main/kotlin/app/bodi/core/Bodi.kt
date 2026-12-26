@@ -17,9 +17,13 @@ import app.bodi.core.claims.Moment
 import app.bodi.core.claims.Moments
 import app.bodi.core.claims.ScamSigns
 import app.bodi.core.life.Friend
+import app.bodi.core.life.How
 import app.bodi.core.life.LifeStore
 import app.bodi.core.life.Reminder
 import app.bodi.core.life.Saved
+import app.bodi.core.life.Speed
+import app.bodi.core.life.TimedPhone
+import app.bodi.core.life.Timing
 import app.bodi.core.llm.Llm
 import app.bodi.core.llm.LlmException
 import app.bodi.core.reflex.Intent
@@ -58,7 +62,7 @@ class Researcher(private val store: LifeStore, private val llm: () -> Llm?) {
         val brain = llm() ?: return emptyList()
         val finished = ArrayList<Saved>()
         for (item in store.life.toResearch().take(limit)) {
-            val result = runCatching { ClaimChecker(brain).research(item.moment, null) }
+            val result = runCatching { ClaimChecker(brain).research(item.moment, null, store.pictures(item.id)) }
             result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             val offline = (result.exceptionOrNull() as? LlmException)?.let { it.cause is java.io.IOException && it.retryable } == true
             store.update { l ->
@@ -102,7 +106,7 @@ interface Body : Pointer {
  */
 class Bodi(
     private val scope: CoroutineScope,
-    private val phone: Phone,
+    realPhone: Phone,
     private val body: Body,
     private val store: LifeStore,
     /** Null until the user has set up an AI service. Everything on-device works without one. */
@@ -114,6 +118,7 @@ class Bodi(
 ) {
     private class Pending(val yesNo: Boolean, val answer: CompletableDeferred<String?>)
 
+    private val phone = TimedPhone(realPhone, clock)
     private val gate = RiskGate(privateApps)
     private val writer = ScreenWriter()
     private val routes = Routes(store.life.routes) { r -> store.update { it.copy(routes = r) } }
@@ -122,6 +127,8 @@ class Bodi(
     @Volatile private var pending: Pending? = null
     @Volatile private var doing = ""
     @Volatile private var lastSaid = ""
+    @Volatile private var waited = false
+    @Volatile private var replayed = false
 
     val busy get() = task?.isActive == true
 
@@ -136,6 +143,7 @@ class Bodi(
     private val streamed = StringBuffer()
 
     private suspend fun wait(question: String, yesNo: Boolean): String? {
+        waited = true
         val p = Pending(yesNo, CompletableDeferred())
         pending = p
         try {
@@ -187,6 +195,7 @@ class Bodi(
             Intent.WhatDidISave -> return say(savedSummary())
             Intent.WhoToCheckOn -> return say(friendSummary())
             Intent.Help -> return say(HELP)
+            Intent.HowFast -> return say(Speed.spoken(store.life.timings))
             else -> Unit
         }
         if (busy) agent?.let { return it.interject(said) }
@@ -195,10 +204,13 @@ class Bodi(
 
     private fun start(said: String, intent: Intent) {
         task?.cancel()
+        val asked = clock()
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
+                phone.firstMove = null; waited = false; replayed = false
                 handle(said, intent)
+                time(asked, if (intent !is Intent.Task) How.REFLEX else if (replayed) How.LEARNED else How.NEW)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: LlmException) {
@@ -212,6 +224,12 @@ class Bodi(
         }
         task = job
         job.start()
+    }
+
+    private fun time(asked: Long, how: How) {
+        // Time spent waiting for the person says nothing about Bodi.
+        val moved = phone.firstMove?.takeUnless { waited } ?: return
+        store.update { it.copy(timings = (it.timings + Timing(how, moved - asked, clock() - asked)).takeLast(Speed.KEEP)) }
     }
 
     private suspend fun handle(said: String, intent: Intent) {
@@ -247,7 +265,7 @@ class Bodi(
         val done = if (coach) emptyList() else routes.match(request)?.let { (route, values) ->
             val replay = routes.replay(route, values, request, phone, gate, human)
             if (replay.declined) return say("Okay, I've left it.")
-            if (replay.finished) return say("Done.")
+            if (replay.finished) { replayed = true; return say("Done.") }
             replay.done
         }.orEmpty()
 
@@ -283,7 +301,7 @@ class Bodi(
         val checker = ClaimChecker(brain)
         coroutineScope {
             // Both start together, so the real answer is already on its way during the first impression.
-            val verdict = async { runCatching { checker.research(m, claim, picture, thorough = false) } }
+            val verdict = async { runCatching { checker.research(m, claim, listOfNotNull(picture), thorough = false) } }
             body.speak("First impression, before checking: ")
             lastSaid = checker.quickTake(m, claim, picture) { body.speak(it, more = true) }
             body.speak("", more = true)
@@ -295,17 +313,39 @@ class Bodi(
 
     private suspend fun save(whenText: String?) {
         val m = moment() ?: return
-        say(keep(m, whenText))
+        val id = store.newId(clock())
+        say(keep(id, m, whenText))
+        try {
+            lookAtVideo(id)
+        } finally {
+            body.researchSoon()
+        }
     }
 
-    /** Also used when a link is shared to Bodi from another app. Returns what to tell the user. */
-    fun keep(m: Moment, whenText: String?): String {
+    /**
+     * Words burned into a video, and what it shows, never appear in the screen's text. A few pictures
+     * from it give the research far more to go on. They are deleted as soon as there is a verdict.
+     */
+    private suspend fun lookAtVideo(id: Long) {
+        if (llm() == null) return
+        val app = phone.screen().packageName
+        fun mayShow(s: ScreenSnapshot) = s.packageName == app && !privateApps.isPrivate(s) && !Redactor.showsSecret(s)
+        repeat(PICTURES) { i ->
+            if (i > 0) delay(1500)
+            if (!mayShow(phone.screen())) return
+            val picture = phone.picture() ?: return@repeat
+            // Taking it is not instant, so what is on screen now decides whether it is kept.
+            if (!mayShow(phone.screen())) return
+            store.addPicture(id, picture)
+        }
+    }
+
+    private fun keep(id: Long, m: Moment, whenText: String?): String {
         val now = clock()
         val title = m.screenText.lineSequence().drop(1).map { it.trimStart('-', '#', ' ') }
             .filter { !it.startsWith("[") && it.length > 12 }.maxByOrNull { it.length.coerceAtMost(90) }?.take(90) ?: m.link.ifBlank { "Something from ${m.app}" }
-        val item = Saved(store.newId(now), now, title, m)
+        val item = Saved(id, now, title, m)
         store.update { it.copy(saved = listOf(item) + it.saved) }
-        body.researchSoon()
         val at = whenText?.let { WhenParser.parse(it, local(now)) }
         val asked = whenText != null && at == null
         // No time given still gets a nudge: a bookmark nobody returns to is no use.
@@ -331,7 +371,7 @@ class Bodi(
         if (!opened) return say("I couldn't open the chat.")
         var chat = phone.settle(before, 5000)
         // A messaging app that has to start first shows its logo, then its chat list, and only then the chat.
-        withTimeoutOrNull(8000) { while (Conversation.draft(chat)?.trim() != text.trim()) { delay(150); chat = phone.screen() } }
+        withTimeoutOrNull(CHAT_OPENS_MS) { while (Conversation.draft(chat)?.trim() != text.trim()) { delay(150); chat = phone.screen() } }
         if (Conversation.draft(chat)?.trim() != text.trim()) return say("The chat didn't open the way I expected, so I haven't sent anything.")
         val button = if (whatsapp) Target.Id("com.whatsapp:id/send") else Target.Words("send")
         val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(button)), chat, "$said ${contact.name}")
@@ -442,6 +482,9 @@ class Bodi(
         private val THIS_PERSON = Regex("(?:this|that) person|him|her|them", RegexOption.IGNORE_CASE)
         private val URL = Regex("https?://[^\\s\"<>]+")
         private val FILLER = setOf("the", "and", "about", "for", "take", "that", "this")
+        private const val PICTURES = 3
+        /** Generous, as a slow phone starting a messaging app cold can need it. "Stop" still works. */
+        private const val CHAT_OPENS_MS = 20_000L
         private const val ASK_KEY = "You can add one in Bodi's settings."
         private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, read the screen, send messages, set reminders and check for scams."
         private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. Save this. Message Ada saying I'm on my way. " +

@@ -82,13 +82,13 @@ class BrainTest {
     @Test fun wrongChatOrUnclearContactSendsNothing() = runTest {
         body.people = listOf(Contact("Ada Obi", "1111111111"), Contact("Ada Mensah", "2222222222")); val phone = FakePhone(home); phone.onOpen["url"] = { chat("someone else's draft") }
         val b = bodi(phone, null); b.hear("message Ada saying hi there"); runCurrent(); b.hear("the nice one"); runCurrent(); assertTrue(phone.log.isEmpty())
-        b.hear("message Ada saying hi there"); runCurrent(); b.hear("Mensah"); runCurrent(); testScheduler.advanceTimeBy(9000); runCurrent(); assertFalse("tap Send" in phone.log); assertTrue("haven't sent" in body.said.last())
+        b.hear("message Ada saying hi there"); runCurrent(); b.hear("Mensah"); runCurrent(); testScheduler.advanceTimeBy(21_000); runCurrent(); assertFalse("tap Send" in phone.log); assertTrue("haven't sent" in body.said.last())
     }
     @Test fun savingRemindsAndResearches() = runTest {
         val store = LifeStore(tmp.root.resolve("s.json")); val phone = FakePhone(screen("com.tiktok", node(0, "Earn 300 dollars a day with this trick", click = false)))
         val verdict = """{"claim":"c","ruling":"scam","summary":"It is a scam.","catch":"","source_urls":["https://a.gov/x","https://b.org/y"]}"""
         val b = bodi(phone, FakeLlm(call("report_verdict", verdict, listOf(Source("https://a.gov/x", "A"), Source("https://b.org/y", "B")))), store)
-        b.hear("save this video and remind me tomorrow at 8pm"); runCurrent()
+        b.hear("save this video and remind me tomorrow at 8pm"); runCurrent(); testScheduler.advanceTimeBy(4000); runCurrent()
         assertEquals("Earn 300 dollars a day with this trick", store.life.saved[0].title); assertEquals(1, body.scheduled.size); assertEquals(1, body.research)
         assertEquals(Ruling.SCAM, b.researchSaved().single().verdict!!.ruling); assertEquals(Ruling.SCAM, LifeStore(tmp.root.resolve("s.json")).life.saved[0].verdict!!.ruling)
     }

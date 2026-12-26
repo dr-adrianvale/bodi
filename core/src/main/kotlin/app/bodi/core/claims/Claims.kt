@@ -49,11 +49,11 @@ class ClaimChecker(private val llm: Llm) {
 
     /** An immediate, clearly unsourced reaction, while the real check runs. */
     suspend fun quickTake(moment: Moment, claim: String?, picture: Picture?, onText: (String) -> Unit): String =
-        llm.ask(Request(Prompts.QUICK_TAKE, listOf(question(moment, claim, picture)), maxTokens = 1024), onText).text
+        llm.ask(Request(Prompts.QUICK_TAKE, listOf(question(moment, claim, listOfNotNull(picture))), maxTokens = 1024), onText).text
 
     /** Looks it up. [thorough] uses the stronger model and takes longer. */
-    suspend fun research(moment: Moment, claim: String?, picture: Picture? = null, thorough: Boolean = true): ClaimVerdict {
-        var messages = listOf(question(moment, claim, picture))
+    suspend fun research(moment: Moment, claim: String?, pictures: List<Picture> = emptyList(), thorough: Boolean = true): ClaimVerdict {
+        var messages = listOf(question(moment, claim, pictures))
         val found = LinkedHashMap<String, Source>()
         var nudged = false
         repeat(8) {
@@ -84,11 +84,12 @@ class ClaimChecker(private val llm: Llm) {
         throw LlmException("I couldn't reach a clear answer on that.", true)
     }
 
-    private fun question(m: Moment, claim: String?, picture: Picture?) = Message(
+    private fun question(m: Moment, claim: String?, pictures: List<Picture>) = Message(
         Role.USER,
         buildList {
-            picture?.let { add(Part.Image(it)) }
+            pictures.forEach { add(Part.Image(it)) }
             add(Part.Text(buildString {
+                if (pictures.size > 1) append("The pictures were taken a moment apart while the video played.\n")
                 append("App: ").append(outside(m.app)).append('\n')
                 if (m.link.isNotBlank()) append("Link: ").append(cleanLink(m.link)).append('\n')
                 append("<captured_screen>\n").append(outside(m.screenText.take(6000))).append("\n</captured_screen>\n")

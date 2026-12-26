@@ -1,5 +1,6 @@
 package app.bodi.core.life
 
+import app.bodi.core.action.Picture
 import app.bodi.core.agent.Route
 import app.bodi.core.claims.ClaimVerdict
 import app.bodi.core.claims.Moment
@@ -10,12 +11,15 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.ZoneId
+import java.util.Base64
 
 @Serializable
 data class Saved(
     val id: Long, val at: Long, val title: String, val moment: Moment,
     val verdict: ClaimVerdict? = null, val attempts: Int = 0, val problem: String = "",
-)
+) {
+    val needsResearch get() = verdict == null && attempts < 3
+}
 
 @Serializable
 data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null, /** 0 for once only. */ val everyDays: Int = 0) {
@@ -38,11 +42,12 @@ data class Life(
     val reminders: List<Reminder> = emptyList(),
     val friends: List<Friend> = emptyList(),
     val routes: List<Route> = emptyList(),
+    val timings: List<Timing> = emptyList(),
 ) {
     fun dueFriends(now: Long) = friends.filter { now - it.lastContact >= it.everyDays * DAY }.sortedBy { it.lastContact + it.everyDays * DAY }
 
     /** Oldest first, and gives up after three failures so one bad item can't use up someone's credit. */
-    fun toResearch() = saved.filter { it.verdict == null && it.attempts < 3 }.sortedBy { it.at }
+    fun toResearch() = saved.filter { it.needsResearch }.sortedBy { it.at }
 
     companion object { const val DAY = 86_400_000L }
 }
@@ -64,10 +69,29 @@ class LifeStore(private val file: File) {
         val tmp = File(file.path + ".tmp")
         tmp.writeText(json.encodeToString(Life.serializer(), next))
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        (life.saved - next.saved.toSet()).filter { old -> next.saved.none { it.id == old.id && it.needsResearch } }.forEach { forgetPictures(it.id) }
         life = next
         listeners.toList().forEach { it(next) }
         return next
     }
+
+    // ---- Pictures of a saved video, kept only until it has been researched
+
+    private val pictures = File(file.absoluteFile.parentFile, "pictures")
+
+    @Synchronized
+    fun addPicture(savedId: Long, p: Picture) {
+        if (life.saved.none { it.id == savedId && it.needsResearch }) return
+        pictures.mkdirs()
+        val n = pictureFiles(savedId).size
+        File(pictures, "$savedId-$n.jpg").writeBytes(Base64.getDecoder().decode(p.jpegBase64))
+    }
+
+    /** Sizes are not kept, as nothing needs them once a picture is stored. */
+    fun pictures(savedId: Long): List<Picture> = pictureFiles(savedId).map { Picture(Base64.getEncoder().encodeToString(it.readBytes()), 0, 0) }
+
+    private fun forgetPictures(savedId: Long) = pictureFiles(savedId).forEach { it.delete() }
+    private fun pictureFiles(savedId: Long) = pictures.listFiles { f -> f.name.startsWith("$savedId-") }.orEmpty().sortedBy { it.name }
 
     @Synchronized fun onChange(listener: (Life) -> Unit): () -> Unit { listeners += listener; return { synchronized(this) { listeners -= listener } } }
 
