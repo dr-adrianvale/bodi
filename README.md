@@ -17,6 +17,7 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Is this a scam?" | Checked on the phone, offline |
 | "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
+| "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
 | "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
 | "Show me how to send a photo" | Points at each button and waits while *you* press it |
 | Anything else | Works it out, and listens to you while it does |
@@ -37,13 +38,18 @@ Most phone agents send a screenshot to a model for every tap. Bodi tries not to 
 - Sending, paying, posting, deleting and calling always need your yes. Silence means no.
 - That check looks at the real button, not at what the model says about it, so a web page can't talk Bodi into anything.
 - Passwords are never read. Banking apps are never sent to a model or operated.
+- One-time codes, card numbers and secret boxes are hidden before anything is sent, and a screen showing one is never photographed.
+- Other sound is paused while Bodi waits for a yes, so a voice in a video can't answer for you.
 - "Legit" and "scam" need two independent sources. Without them, the answer is "unproven".
 
 ## Try it
 
 1. Download `bodi-debug-apk` from the latest [build](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml), unzip it and install it.
 2. Open Bodi and follow the checklist. If Android greys out the accessibility switch, go to **Settings → Apps → Bodi → ⋮ → Allow restricted settings**.
-3. Add a [Claude](https://platform.claude.com) key, or any OpenAI-style service. Reading, messages, reminders and scam checks work without one.
+3. Allow **Alarms and reminders** when Bodi asks, so reminders arrive on the minute.
+4. Add a [Claude](https://platform.claude.com) key, or any OpenAI-style service. Reading, messages, reminders and scam checks work without one.
+
+These are test builds: to move to a newer one you may have to uninstall first, which clears what Bodi has saved.
 
 To build it yourself, with JDK 17+ and the Android SDK:
 
