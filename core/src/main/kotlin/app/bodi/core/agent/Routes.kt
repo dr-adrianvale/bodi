@@ -146,7 +146,7 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
 
     companion object {
         private const val MAX = 100
-        private val SLOT = Regex("\\{(\\d)}")
+        private val SLOT = Regex("\\{(\\d)\\}")
         private val QUESTION = Regex("^(?:what|how|who|whose|when|where|why|which|is|are|am|do|does|did|has|have|any|tell me|read|check|count|compare|explain|summari[sz]e|find out|look up)\\b", RegexOption.IGNORE_CASE)
         private val FAILED = Regex("\\?|\\b(?:sorry|unable|unfortunately|no results?|not (?:find|found|able|available)|(?:could|can|did|does|is|was|were)n['’]?t|cannot)\\b", RegexOption.IGNORE_CASE)
         private val SECOND_TASK = Regex("\\b(?:and|then)\\b", RegexOption.IGNORE_CASE)
