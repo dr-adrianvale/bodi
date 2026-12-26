@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings as AndroidSettings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.sp
 import app.bodi.core.claims.Ruling
 import app.bodi.core.life.Life
 import app.bodi.core.life.Saved
+import app.bodi.core.life.Speed
 
 private val Ink = Color(0xFF0A0B10)
 private val Soft = Color(0xB3FFFFFF)
@@ -79,7 +81,8 @@ class MainActivity : ComponentActivity() {
     private val ask = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh++ }
 
     override fun onCreate(b: Bundle?) {
-        enableEdgeToEdge()
+        val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(clear, clear)
         super.onCreate(b)
         setContent { MaterialTheme(darkColorScheme(primary = Accent, background = Ink, surface = Color(0xFF14161F))) { Home() } }
     }
@@ -131,6 +134,13 @@ class MainActivity : ComponentActivity() {
                     Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }
                 } } }
                 if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { f -> Line(f.name, if (f.everyDays == 1) "every day" else "every ${f.everyDays} days") { app.store.update { l -> l.copy(friends = l.friends - f) } } } } }
+                val paces = Speed.summary(life.timings)
+                if (paces.isNotEmpty()) item {
+                    Glass {
+                        Heading("Speed on this phone")
+                        paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Color.White, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
+                    }
+                }
                 item { TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) } }
             }
         }

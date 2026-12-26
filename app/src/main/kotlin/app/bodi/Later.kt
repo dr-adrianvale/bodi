@@ -43,7 +43,7 @@ object Notify {
 object Alarms {
     fun set(c: Context, r: Reminder) {
         val am = c.getSystemService(AlarmManager::class.java)
-        val pi = PendingIntent.getBroadcast(c, 0, Intent(c, ReminderReceiver::class.java).setData(Uri.parse("bodi:reminder/${r.id}")), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi = PendingIntent.getBroadcast(c, 0, Intent(c, ReminderReceiver::class.java).setData(Uri.parse("bodi://reminder/${r.id}")), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val at = maxOf(r.at, System.currentTimeMillis() + 1000)
         // Exact timing needs a special permission on Android 12+; without it this can be up to an hour late.
         if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)

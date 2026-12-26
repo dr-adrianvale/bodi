@@ -35,9 +35,9 @@ class GlassDrawable(private val radius: Float, private val density: Float, priva
 
     override fun onBoundsChange(b: android.graphics.Rect) {
         r.set(b)
-        // Text must stay readable over any video, so without blur the tint is stronger.
-        fill.color = if (blurred) Color.argb(120, 16, 18, 26) else Color.argb(224, 18, 20, 28)
-        sheen.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(Color.argb(46, 255, 255, 255), Color.argb(10, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, .35f, 1f), Shader.TileMode.CLAMP)
+        // White text needs 4.5:1 contrast even over a white app; without blur, busy pictures need more.
+        fill.color = if (blurred) Color.argb(172, 16, 18, 26) else Color.argb(224, 18, 20, 28)
+        sheen.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(Color.argb(26, 255, 255, 255), Color.argb(8, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, .35f, 1f), Shader.TileMode.CLAMP)
         rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(Color.argb(130, 255, 255, 255), Color.argb(28, 255, 255, 255), Color.argb(70, 255, 255, 255)), null, Shader.TileMode.CLAMP)
     }
 

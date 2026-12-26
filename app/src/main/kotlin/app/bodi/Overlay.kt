@@ -70,9 +70,23 @@ class Overlay(private val context: Context, private val actions: Actions) {
     init {
         orb.onTap = actions::orbTapped
         orb.onHold = { show(); showInput(true) }
-        orb.onDrag = { dx, dy, done -> if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), size.y - dp(96)) } }
+        orb.onDrag = { dx, dy, done -> orbHome = null; if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), size.y - dp(96)) } }
         orbWindow.show()
+        card.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> card.post(::clearOfCard) }
     }
+
+    /** Where the user left the orb, while a tall card has pushed it up. */
+    private var orbHome: Int? = null
+
+    private fun clearOfCard() {
+        if (!cardShown || typing) return
+        val top = IntArray(2).also(card::getLocationOnScreen)[1]
+        val highest = top - dp(64 + 8)
+        val y = orbHome ?: orbWindow.place.y
+        if (y > highest) { orbHome = y; orbWindow.change { this.y = highest.coerceAtLeast(dp(24)) } } else orbBack()
+    }
+
+    private fun orbBack() { orbHome?.let { home -> orbHome = null; orbWindow.change { y = home } } }
 
     fun mood(m: Mood) { orb.mood = m }
     fun level(v: Float) { orb.level = v }
@@ -88,14 +102,15 @@ class Overlay(private val context: Context, private val actions: Actions) {
         if (q != null) { words.text = q; show() }
     }
 
-    fun show() { if (!cardShown) { cardShown = true; cardWindow.show() } }
-    fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide() } }
+    fun show() { if (!cardShown) { cardShown = true; cardWindow.show(); card.post(::clearOfCard) } }
+    fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide(); orbBack() } }
 
     /** A new request starts on a clean card. */
     fun clear() { words.text = "" }
 
     /** Keeps everything on screen when the phone is turned or unfolded. */
     fun refit() {
+        orbBack()
         val old = size
         size = context.displaySize()
         orbWindow.change {
