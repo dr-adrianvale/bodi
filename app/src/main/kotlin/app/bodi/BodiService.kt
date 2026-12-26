@@ -172,6 +172,8 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     fun heard(text: String) = moments.heard("audio", text, System.currentTimeMillis())
     fun listenResult(ok: Boolean) = speak(if (ok) "I'm watching and listening with you. Ask me anything, any time." else "Okay. I'll follow the words on screen, but I can't hear the sound.")
+    /** "Stop" on the notification, or a locked screen, ends all watching, not only the sound. */
+    fun listeningEnded() { if (watching) watchWithMe(false) }
     fun remindAloud(text: String) { if (voice?.listening != true && bodi?.busy != true) speak(text) }
 
     companion object {

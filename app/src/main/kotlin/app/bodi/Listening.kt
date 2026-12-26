@@ -12,6 +12,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -30,7 +31,10 @@ class ListenActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         if (Build.VERSION.SDK_INT < 33 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(this)) return done(false)
-        if (b == null) @Suppress("DEPRECATION") startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 1)
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        // Newer phones offer "one app only" first, and then Bodi would go deaf as soon as the app changes.
+        val ask = if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent()
+        @Suppress("DEPRECATION") if (b == null) startActivityForResult(ask, 1)
     }
 
     @Deprecated("Deprecated in Java")
@@ -131,6 +135,7 @@ class ListenService : Service() {
         on = false
         main.removeCallbacksAndMessages(null)
         recognizer?.destroy(); closePipe(); projection?.stop()
+        BodiService.running?.listeningEnded()
         super.onDestroy()
     }
 

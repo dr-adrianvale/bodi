@@ -83,7 +83,7 @@ class Voice(private val context: Context, private val events: Events) {
         if (!onDevice && !SpeechRecognizer.isRecognitionAvailable(context)) return events.onProblem("This phone has no speech recognition. Hold the orb to type instead.")
         listening = true
         val mine = ++turn
-        val r = recognizer ?: (if (onDevice) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
+        val r = recognizer ?: (if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
             private fun end(then: () -> Unit) { if (mine == turn && listening) { listening = false; events.onLevel(0f); then() } }
             override fun onResults(b: Bundle) = end { words(b)?.let(events::onWords) ?: events.onNothingHeard() }
