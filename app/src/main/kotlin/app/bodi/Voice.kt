@@ -14,6 +14,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import app.bodi.core.assist.VoiceChoice
 import app.bodi.core.assist.VoiceInfo
 import app.bodi.core.assist.Voices
@@ -55,7 +56,7 @@ class Voice(private val context: Context, private val events: Events) {
         tts.setSpeechRate(App.of(context).settings.speechRate)
         App.of(context).settings.voice.let { if (it.isNotEmpty()) use(it) }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String) = Unit
+            override fun onStart(id: String) = started(id)
             override fun onDone(id: String) = finished(id)
             @Deprecated("Deprecated in Java") override fun onError(id: String) = finished(id)
             override fun onError(id: String, code: Int) = finished(id)
@@ -63,7 +64,31 @@ class Voice(private val context: Context, private val events: Events) {
         })
     }
 
-    private fun finished(id: String) { main.post { finishedId = maxOf(finishedId, id.toInt()); if (!speaking) events.onSpoken() } }
+    /**
+     * A speech engine can accept words and then never say them, or never say it has finished. Without a limit
+     * Bodi would wait for it for good, with the card in the way and the microphone closed.
+     */
+    private val stalled = Runnable { if (speaking) { waiting.clear(); finishedId = spokenId; events.onSpoken() } }
+    private var patience = 0L
+    private var hushedId = 0
+    private val lengths = HashMap<Int, Int>()
+
+    private fun allow(ms: Long) {
+        patience = maxOf(patience, SystemClock.uptimeMillis() + ms)
+        main.removeCallbacks(stalled); main.postAtTime(stalled, patience)
+    }
+
+    private fun started(id: String) {
+        main.post {
+            val n = id.toInt()
+            if (n <= hushedId) return@post
+            // Given up on too soon: it is talking after all, so don't listen to it.
+            if (finishedId >= n) { finishedId = n - 1; stopListening() }
+            patience = 0; allow(TO_START_MS + (lengths[n] ?: 0) * A_LETTER_MS)
+        }
+    }
+
+    private fun finished(id: String) { main.post { lengths.remove(id.toInt()); finishedId = maxOf(finishedId, id.toInt()); if (!speaking) events.onSpoken() } }
 
     /** Empty until the speech engine has started. */
     fun choices(): List<VoiceChoice> = if (!ready) emptyList() else Voices.choices(
@@ -90,15 +115,18 @@ class Voice(private val context: Context, private val events: Events) {
         }
     }
 
-    fun hush() { waiting.clear(); buffer.clear(); if (ready) tts.stop(); finishedId = spokenId }
+    fun hush() { waiting.clear(); buffer.clear(); if (ready) tts.stop(); finishedId = spokenId; hushedId = spokenId; lengths.clear(); patience = 0; main.removeCallbacks(stalled) }
 
     private fun utter(s: String) {
         if (s.isEmpty()) return
         stopListening()
         if (mute) { main.post { events.onSpoken() }; return }
+        // An engine still loading its voice needs longer.
+        allow(if (ready) TO_START_MS else 3 * TO_START_MS)
         if (!ready) { waiting += s; return }
         s.chunked(TextToSpeech.getMaxSpeechInputLength() - 1).forEach {
             val id = "${++spokenId}"
+            lengths[spokenId] = it.length
             // The engine never calls back about something it refused to say.
             if (tts.speak(it, TextToSpeech.QUEUE_ADD, null, id) != TextToSpeech.SUCCESS) finished(id)
         }
@@ -156,11 +184,14 @@ class Voice(private val context: Context, private val events: Events) {
 
     fun stopListening() { turn++; if (listening) { listening = false; recognizer?.cancel(); events.onLevel(0f) } }
     private fun reset() { recognizer?.destroy(); recognizer = null }
-    fun close() { stopListening(); reset(); tts.shutdown() }
+    fun close() { main.removeCallbacks(stalled); stopListening(); reset(); tts.shutdown() }
 
     private fun words(b: Bundle) = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.ifEmpty { null }
 
     private companion object {
+        const val TO_START_MS = 7_000L
+        /** About three times slower than anyone speaks. */
+        const val A_LETTER_MS = 200L
         val SENTENCE = Regex("[^.!?…\\n]{2,}(?:[.!?…]+(?=\\s)|\\n)")
         val PARAGRAPH = Regex("\\n+")
     }
