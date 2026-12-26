@@ -1,26 +1,26 @@
-Bodi 0.7.0 is an early test version for Android 10 and newer.
+Bodi 0.8.0 is an early test version for Android 10 and newer. The way it hears, talks and works is new, and so is its look.
 
-**Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it.
+**Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it. Add your **Gemini** key again under Think.
 
-**New: long jobs.** You need an AI key for these.
-- Ask for something that takes several apps: "open Claude, download the video, then open TikTok, post it from the gallery and add the caption"
-- Bodi keeps its own notes, so a long job doesn't lose the caption or what is left to do
-- It waits for slow downloads and uploads by itself, which costs you nothing
-- Say "carry on" to pick a job up again after "stop", a lost connection or a locked phone. It also waits under Today, in the app, for a day
-- Speak at any time and Bodi stops before its next step to listen. When it asks for a yes, you can say "no, make the caption shorter"
-- On very long jobs it asks if it should go on, because every step uses your AI credit
+**New: a real conversation (needs a Gemini key)**
+- Bodi listens, talks and works at the same time. Talk over it whenever you like
+- It hears with Google's Gemini, not the phone's small speech engine
+- It answers out loud, and says what it is doing
+- "Open Ada's chat and read it to me", "leave this chat", "text Mum": it works inside apps, and asks for the words if you give none
+- Sending still needs your yes, by voice or button
 
-**Safer**
-- Before posting, Bodi reads out the words and says other people will see them. Nothing is posted without your yes
-- A yes pressed on a locked phone no longer counts, and Bodi never works behind the lock screen
-- Codes and card numbers are left out of its notes, which are deleted when the job is done
+**When something doesn't work:** open **Settings → Check Bodi**. It tries the microphone, screen, contacts, Gemini and voice on your phone, and says which part fails. You can share the report.
 
 **Fixed**
-- If the phone's own speech engine froze, Bodi could wait for it for good, with its card in the way and the microphone closed
+- Bodi stopped listening whenever it spoke
+- It could read a page before it had finished loading, then get stuck
+- Without the contacts permission it said it couldn't find people. Now it asks for it
+- Names that sound alike are matched, and numbers saved without a country code work in WhatsApp
+- WhatsApp Business works too
+- When a video is playing, Bodi stops listening after a few seconds. Call it back with "Hey Bodi" or the orb
 
-**From 0.6**
-- "Hey Bodi", for your voice only. Say "learn my voice" once
-- Voice only, for using the phone without seeing it. Say "I can't see the screen"
-- "Read my messages", "call Mum", "answer" and "hang up"
+**Good to know**
+- During a conversation your voice, and the words on the screen, go to Google with your key. On the free plan Google may use them to improve its products. Turn this off with "Talk and listen at once" in Settings
+- Some apps hide their contents. Bodi can look at a picture of those, but may not be able to press things in them. Snapchat may be one
 
-**Not tested yet:** a long job in the real Claude and TikTok apps, or with a real AI key. "Hey Bodi" through a real microphone, its battery use, a real phone call, and TalkBack.
+**Tested:** on Android 11 and 14 emulators, where it sent a real text message after a yes, with a stand-in for Gemini. **Not tested yet:** a real Gemini key, a real room, WhatsApp, or Snapchat.

@@ -1,18 +1,21 @@
-<img src="assets/banner.svg" alt="Bodi: a companion for every screen on your phone" width="100%">
+<img src="assets/banner.svg" alt="Bodi. Say it. It’s done." width="100%">
 
 # Bodi
 
 A companion for your phone. It reads what's on screen, explains it, checks what's true, and does things for you, by voice.
 
 [![Build](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml/badge.svg)](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml)
-![Android 10+](https://img.shields.io/badge/Android-10%2B-6C7BFF)
-![Kotlin](https://img.shields.io/badge/Kotlin-2.2-B06CFF)
+![Android 10+](https://img.shields.io/badge/Android-10%2B-D3F84B)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.2-D3F84B)
 
 Phones assume you can see them, read them, and already know how they work. Billions of people can't or don't. Bodi floats over any app as a small drop of light. Tap it and talk.
+
+With a Gemini key it is a real conversation: Bodi listens, talks and works at the same time. Talk over it, change your mind halfway, or ask "can you hear me?" while it is busy.
 
 | Say | What happens |
 |---|---|
 | "Hey Bodi" | Wakes it, and only for your voice. Stays on the phone, and has an off switch |
+| "Open Ada's chat and read it to me" · "Leave this chat" | Goes into apps and presses, types, scrolls and reads like you would |
 | "Open Claude, download the video, then post it on TikTok with the caption" | Long jobs across several apps. Bodi keeps its own notes, waits out slow downloads, and asks before anything is posted |
 | "Carry on" | Picks a long job up again after a lost connection, a locked phone or a "stop" |
 | "Is this true?" | A first impression at once, then an answer with sources |
@@ -30,9 +33,9 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Set a timer for 10 minutes" · "Search YouTube for jollof rice" · "Torch on" | Done at once, with no AI key |
 | Anything else | Works it out, and listens to you while it does |
 
-<img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab, and reading the Settings screen aloud" width="100%">
+<img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab in a live conversation, and its settings" width="100%">
 
-> **Status: early, but tested.** Every change runs on Android 11 and 14 emulators as well as in unit tests. It still needs time on real phones, with real people. See the [plan](docs/PLAN.md).
+> **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, and sends a real text after a yes, with a stand-in for Gemini. Live conversation has not yet been used on a real phone with a real key. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
 
 ## Fast, because it avoids asking
 
@@ -53,7 +56,7 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 - A voice alone approves nothing. "Hey Bodi" decides who gets an answer, and sending or calling still needs a yes.
 - Passwords are never read. Banking apps are never sent to a model or operated.
 - One-time codes, card numbers and secret boxes are hidden before anything is sent, and a screen showing one is never photographed.
-- Other sound is paused while Bodi waits for a yes, so a voice in a video can't answer for you.
+- Other sound is paused while Bodi waits for a yes. If something still plays, only the Yes button counts, so a voice in a video can't answer for you.
 - "Legit" and "scam" need two independent sources. Without them, the answer is "unproven".
 
 ## Try it
@@ -66,7 +69,7 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 | Service | Cost | Checks facts with |
 |---|---|---|
 | [Claude](https://platform.claude.com/settings/keys) | Paid | Full web search |
-| [Gemini](https://aistudio.google.com/apikey) | Free plan with daily limits. Google may use what is sent on it to improve its products | Wikipedia and world news |
+| [Gemini](https://aistudio.google.com/apikey), needed for live conversation | Free plan with daily limits. Google may use what is sent on it to improve its products | Wikipedia and world news |
 | [OpenAI](https://platform.openai.com/api-keys) | Paid | Wikipedia and world news |
 | [OpenRouter](https://openrouter.ai/settings/keys) | Free and paid models | Wikipedia and world news |
 | Any OpenAI-style address | Up to you | Wikipedia and world news |
@@ -88,6 +91,7 @@ core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
   reflex/   understands common requests and times
   agent/    the model loop, learned routes, teaching mode
   safety/   what may be pressed, what is private
+  live/     the conversation: hearing, talking and working on one connection
   claims/   fact-checks, research, scam signs
   llm/      Claude, Gemini, OpenAI, OpenRouter and others, streaming
 app/    Android. Screen access, voice, glass overlay, reminders.
@@ -104,8 +108,8 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 ## Privacy
 
-There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. During a live conversation with Gemini, what the microphone hears goes straight to Google with your key. It starts when you tap the orb or say "Hey Bodi", and ends when you say goodbye, tap the orb, or go quiet. You can turn it off in Settings.  Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
 
 ## Thanks
 
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and its models find "Hey Bodi" and tell voices apart. The test voices come from [Piper](https://github.com/rhasspy/piper), trained on LibriTTS-R.
+Letters are set in [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Instrument Sans](https://github.com/Instrument/instrument-sans), both under the SIL Open Font License. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and its models find "Hey Bodi" and tell voices apart. The test voices come from [Piper](https://github.com/rhasspy/piper), trained on LibriTTS-R.
