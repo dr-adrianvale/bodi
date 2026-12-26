@@ -102,7 +102,7 @@ Opening an app once Bodi knows the phone's apps takes 5 to 7 ms of its own work.
 
 A reminder set for one minute later arrived 13 to 32 ms late. Opening an app beats the 100 ms target; finding and tapping a button does not yet, there. New tasks, which need a model, have not been measured with a real one.
 
-For long jobs, Bodi's own share was measured with a pretend model that answers instantly: three trips to it, including opening an app and reading the screen in full, took 0.9 s on Android 14 and 1.2 s on Android 11. What a real model adds comes on top. In a 60-step test, what is sent to the model stopped growing at its limit instead of getting longer, and therefore slower, with every step.
+For long jobs, Bodi's own share was measured with a pretend model that answers instantly: three trips to it, including opening an app and reading the screen in full, took 0.9 to 1.6 s over several runs on Android 11 and 14, much of it Android opening the app. What a real model adds comes on top. In a 60-step test, what is sent to the model stopped growing at its limit instead of getting longer, and therefore slower, with every step.
 
 ## Safety rules, enforced in code
 
