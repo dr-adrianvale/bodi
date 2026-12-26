@@ -16,6 +16,7 @@ sealed interface Intent {
     data object WhoToCheckOn : Intent
     data object Help : Intent
     data object HowFast : Intent
+    data object ChangeVoice : Intent
     data class SpeakFaster(val faster: Boolean) : Intent
     data class WatchWithMe(val on: Boolean) : Intent
     data class Press(val key: SystemKey) : Intent
@@ -62,6 +63,7 @@ object Reflex {
     private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
     private val PACE = rx("how (?:fast|quick) are you|what(?:'?s| is) your speed|speed (?:test|report)")
+    private val VOICE = rx("(?:change|switch) (?:your |the )?voice|(?:use|try) (?:a |an )?(?:different|another|new|nicer|better) voice|next voice")
     private val FASTER = rx("(?:speak|talk|go) (?:faster|quicker)")
     private val SLOWER = rx("(?:speak|talk|go) (?:slower|more slowly|slowly)|slow down")
     private val WATCH_ON = rx("(?:start )?(?:watch|listen|scroll)(?:ing)? (?:this |along )?with me")
@@ -111,6 +113,7 @@ object Reflex {
             has(WHO) -> return Intent.WhoToCheckOn
             has(HELP) -> return Intent.Help
             has(PACE) -> return Intent.HowFast
+            has(VOICE) -> return Intent.ChangeVoice
             has(FASTER) -> return Intent.SpeakFaster(true)
             has(SLOWER) -> return Intent.SpeakFaster(false)
             has(WATCH_ON) -> return Intent.WatchWithMe(true)

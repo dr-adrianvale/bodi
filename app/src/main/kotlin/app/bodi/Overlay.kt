@@ -1,6 +1,7 @@
 package app.bodi
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.RectF
@@ -10,7 +11,9 @@ import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
@@ -21,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /** Everything Bodi draws over other apps: the orb, the glass card and the teaching spotlight. Main thread only. */
 class Overlay(private val context: Context, private val actions: Actions) {
@@ -40,7 +44,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private val status = label(13f, 0xB3FFFFFF.toInt(), medium = true)
     private val words = label(18f, Color.WHITE).apply { setLineSpacing(0f, 1.18f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
     private val scroll = object : ScrollView(context) {
-        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((size.y * .3f).toInt(), MeasureSpec.AT_MOST))
+        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((size.y * .22f).toInt(), MeasureSpec.AT_MOST))
     }.apply { isVerticalScrollBarEnabled = false; addView(words) }
     private val no = button("No", 0x2EFFFFFF, Color.WHITE) { actions.answer(false) }
     private val yes = button("Yes", Color.WHITE, 0xFF0A0B10.toInt()) { actions.answer(true) }
@@ -52,8 +56,30 @@ class Overlay(private val context: Context, private val actions: Actions) {
     }
     private val typeButton = button("Type", 0x1FFFFFFF, Color.WHITE) { showInput(input.visibility != View.VISIBLE) }
     private val stopButton = button("Stop", 0x1FFFFFFF, Color.WHITE) { actions.stop() }
-    private val controls = row(typeButton, stopButton)
-    private val card = LinearLayout(context).apply {
+    private val hideButton = button("Hide", 0x1FFFFFFF, Color.WHITE) { putAway() }.apply { contentDescription = "Hide this card" }
+    private val controls = row(typeButton, stopButton, hideButton)
+    private val card = object : LinearLayout(context) {
+        private val slop = ViewConfiguration.get(context).scaledTouchSlop
+        private var x0 = 0f; private var y0 = 0f
+
+        /** A swipe down puts the card away, unless it is scrolling the words. */
+        override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { x0 = e.rawX; y0 = e.rawY }
+            val down = e.rawY - y0
+            return e.actionMasked == MotionEvent.ACTION_MOVE && !typing && down > slop && down > abs(e.rawX - x0) && !scroll.canScrollVertically(-1)
+        }
+
+        @SuppressLint("ClickableViewAccessibility") // The Hide button does the same for people who can't swipe.
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val down = (e.rawY - y0).coerceAtLeast(0f)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> alpha = (1 - down / height.coerceAtLeast(1)).coerceIn(.3f, 1f)
+                MotionEvent.ACTION_UP -> { alpha = 1f; if (down > dp(48) && !typing) putAway() }
+                MotionEvent.ACTION_CANCEL -> alpha = 1f
+            }
+            return true
+        }
+    }.apply {
         orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(16))
         addView(status); addView(scroll, gap(6)); addView(choices, gap(14)); addView(input, gap(12)); addView(controls, gap(14))
     }
@@ -66,10 +92,12 @@ class Overlay(private val context: Context, private val actions: Actions) {
         width = MATCH_PARENT; height = MATCH_PARENT; flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
     }
     private var cardShown = false
+    /** The user put the card away, so only a question or a new request brings it back. */
+    private var away = false
 
     init {
         orb.onTap = actions::orbTapped
-        orb.onHold = { show(); showInput(true) }
+        orb.onHold = { wake(); show(); showInput(true) }
         orb.onDrag = { dx, dy, done -> orbHome = null; if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), size.y - dp(96)) } }
         orbWindow.show()
         card.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> card.post(::clearOfCard) }
@@ -99,10 +127,15 @@ class Overlay(private val context: Context, private val actions: Actions) {
 
     fun question(q: String?, yesNo: Boolean) {
         choices.visibility = if (q != null && yesNo) View.VISIBLE else View.GONE
-        if (q != null) { words.text = q; show() }
+        if (q != null) { words.text = q; wake(); show() }
     }
 
-    fun show() { if (!cardShown) { cardShown = true; cardWindow.show(); card.post(::clearOfCard) } }
+    fun wake() { away = false }
+    fun putAway() { hide(); away = true }
+    /** The conversation is over. */
+    fun rest() { hide(); away = false }
+
+    fun show() { if (!cardShown && !away) { cardShown = true; cardWindow.show(); card.post(::clearOfCard) } }
     fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide(); orbBack() } }
 
     /** A new request starts on a clean card. */
@@ -166,8 +199,8 @@ class Overlay(private val context: Context, private val actions: Actions) {
             override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button" }
         }
     }
-    private fun row(a: View, b: View) = LinearLayout(context).apply {
-        addView(a, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)); addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+    private fun row(vararg views: View) = LinearLayout(context).apply {
+        views.forEachIndexed { i, v -> addView(v, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(10) }) }
     }
     private fun gap(top: Int) = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) }
 }

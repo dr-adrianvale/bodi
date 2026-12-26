@@ -61,6 +61,7 @@ class FakeBody : Body {
     override fun status(text: String?) {}
     override fun showQuestion(question: String?, yesNo: Boolean) { if (question != null) this.question = question }
     override fun speakFaster(faster: Boolean) {}
+    var voices = 1; override fun changeVoice() = voices > 1
     override fun watchWithMe(on: Boolean) { watching = on }
     override fun schedule(reminder: Reminder) { scheduled += reminder }
     override fun researchSoon() { research++ }

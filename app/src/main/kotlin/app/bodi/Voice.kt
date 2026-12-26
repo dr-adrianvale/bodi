@@ -12,6 +12,10 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.os.Handler
 import android.os.Looper
+import app.bodi.core.assist.VoiceChoice
+import app.bodi.core.assist.VoiceInfo
+import app.bodi.core.assist.Voices
+import java.util.Locale
 
 /**
  * Ears and mouth. Prefers speech recognition that runs on the phone: it is quicker and private.
@@ -46,6 +50,7 @@ class Voice(private val context: Context, private val events: Events) {
         // The accessibility stream has its own volume, so Bodi is heard over a loud video.
         tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         tts.setSpeechRate(App.of(context).settings.speechRate)
+        App.of(context).settings.voice.let { if (it.isNotEmpty()) use(it) }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = Unit
             override fun onDone(id: String) = finished(id)
@@ -56,6 +61,16 @@ class Voice(private val context: Context, private val events: Events) {
     }
 
     private fun finished(id: String) { main.post { finishedId = maxOf(finishedId, id.toInt()); if (!speaking) events.onSpoken() } }
+
+    /** Empty until the speech engine has started. */
+    fun choices(): List<VoiceChoice> = if (!ready) emptyList() else Voices.choices(
+        runCatching { tts.voices }.getOrNull().orEmpty().map { VoiceInfo(it.name, it.locale, it.quality, it.isNetworkConnectionRequired, TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features) },
+        Locale.getDefault(),
+    )
+
+    val current: String get() = App.of(context).settings.voice.ifEmpty { runCatching { tts.voice?.name }.getOrNull().orEmpty() }
+
+    fun use(id: String): Boolean = runCatching { tts.voices.firstOrNull { it.name == id }?.let { tts.setVoice(it) == TextToSpeech.SUCCESS } }.getOrNull() ?: false
 
     fun rate(r: Float) { tts.setSpeechRate(r) }
 

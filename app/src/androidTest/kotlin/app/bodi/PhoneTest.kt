@@ -103,6 +103,33 @@ class PhoneTest {
         assertTrue("orb $orb card $card", !android.graphics.Rect.intersects(orb, card))
     }
 
+    @Test fun theCardGetsOutOfTheWay() {
+        ask("help"); waitFor("the card") { "read the screen" in card() }
+        press("Hide this card"); waitFor("the card to hide") { overlays().size == 1 }
+        SystemClock.sleep(2500); assertEquals("it stays away while Bodi talks", 1, overlays().size)
+        ask("remind me to stretch in 3 hours"); waitFor("a new answer") { "I'll remind you" in card() }
+        waitFor("the card to leave by itself", 40_000) { overlays().size == 1 }
+    }
+
+    @Test fun aWrongGeminiKeyIsExplained() {
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitFor("the home screen") { "Connect Claude or another AI" in appText() }
+        press("Turn on"); waitFor("the services") { "OpenRouter" in appText() }
+        press("Gemini"); waitFor("where to get a key") { "Get a Gemini key" in appText() }; photo("gemini")
+        val box = nodes().first { it.isEditable }
+        box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "not-a-real-key") })
+        SystemClock.sleep(500); press("Save")
+        waitFor("what went wrong", 60_000) { "Save anyway" in appText() }; photo("wrongkey")
+        assertTrue(appText(), "key isn't being accepted" in appText() || "can't reach the internet" in appText())
+        assertTrue("nothing is saved until the user says so", !App.of(context).settings.ready)
+    }
+
+    @Test fun theVoiceCanBeChanged() {
+        SystemClock.sleep(4000); val all = test.let { var v = emptyList<app.bodi.core.assist.VoiceChoice>(); it.runOnMainSync { v = BodiService.running!!.voices() }; v }
+        Log.i(TAG, "voices: $all")
+        ask("change your voice"); waitFor("the answer") { (if (all.size > 1) "How's this one" else "only has one voice") in card() }
+    }
+
     @Test fun survivesBeingTurned() {
         try {
             ask("open settings"); waitFor("Settings") { front().contains("settings") }
@@ -120,12 +147,20 @@ class PhoneTest {
     private fun appText() = ui.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.joinToString("\n") { textOf(it.root) }
     // The view inside says where it is; Android 11 can report a moved window at its old place.
     private fun overlays() = ui.windows.filter { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.mapNotNull { it.root }.map { r -> android.graphics.Rect().also(r::getBoundsInScreen) to textOf(r) }
-    private fun card() = overlays().joinToString("\n") { it.second }.replace("Bodi", "").trim().removeSuffix("Stop").trim().removeSuffix("Type").trim()
+    private fun card() = overlays().joinToString("\n") { it.second }.replace("Bodi", "").trim().removeSuffix("Hide Hide this card").trim().removeSuffix("Stop").trim().removeSuffix("Type").trim()
 
     private fun textOf(n: AccessibilityNodeInfo?): String {
         if (n == null) return ""
         val own = listOfNotNull(n.text, n.contentDescription).joinToString(" ")
         return (0 until n.childCount).fold(own) { all, i -> all + "\n" + textOf(n.getChild(i)) }.trim()
+    }
+
+    private fun nodes(): List<AccessibilityNodeInfo> = ui.windows.mapNotNull { it.root }.flatMap(::under)
+    private fun under(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(n) + (0 until n.childCount).mapNotNull(n::getChild).flatMap(::under)
+    private fun press(words: String) {
+        var n: AccessibilityNodeInfo? = nodes().first { it.text?.toString() == words || it.contentDescription?.toString() == words }
+        while (n != null && !n.isClickable) n = n.parent
+        assertTrue("press $words", n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
     }
 
     private fun waitFor(what: String, ms: Long = 15_000, ready: () -> Boolean) {

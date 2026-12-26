@@ -19,6 +19,8 @@ import android.view.accessibility.AccessibilityEvent
 import app.bodi.core.Bodi
 import app.bodi.core.Body
 import app.bodi.core.Contact
+import app.bodi.core.assist.VoiceChoice
+import app.bodi.core.assist.Voices
 import app.bodi.core.claims.Moments
 import app.bodi.core.life.Reminder
 import app.bodi.core.safety.PrivateApps
@@ -54,7 +56,11 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private val shortcut = object : AccessibilityButtonController.AccessibilityButtonCallback() {
         override fun onClicked(c: AccessibilityButtonController) = orbTapped()
     }
-    private val tidy = Runnable { if (!talking && voice?.speaking != true && bodi?.busy != true && overlay?.typing != true) overlay?.hide() }
+    /** Puts the card away once nothing is happening. Looks again later if something still is, so it never gets left behind. */
+    private val tidy: Runnable = Runnable {
+        if (!talking && !asking && voice?.speaking != true && voice?.listening != true && bodi?.busy != true && overlay?.typing != true) overlay?.rest() else tidyIn(2000)
+    }
+    private fun tidyIn(ms: Long) { main.removeCallbacks(tidy); main.postDelayed(tidy, ms) }
 
     override fun onServiceConnected() {
         val app = App.of(this)
@@ -95,10 +101,10 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     override fun orbTapped() {
         val v = voice ?: return
-        main.removeCallbacks(tidy)
+        overlay?.wake(); tidyIn(TIDY)
         when {
             v.speaking -> { v.hush(); talking = true; startListening() }
-            v.listening -> { talking = false; v.stopListening(); mood(); main.postDelayed(tidy, 1500) }
+            v.listening -> { talking = false; v.stopListening(); mood(); tidyIn(1500) }
             else -> { talking = true; silences = 0; startListening() }
         }
     }
@@ -136,7 +142,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         if (v.speaking || v.listening) return mood()
         // Without a microphone, or while typing, the card and its buttons are enough.
         if ((talking || asking) && micAllowed() && v.canListen && overlay?.typing != true) startListening()
-        else { quiet(false); ListenService.pause(false); mood(); main.removeCallbacks(tidy); main.postDelayed(tidy, 5000) }
+        else { quiet(false); ListenService.pause(false); mood(); tidyIn(TIDY) }
     }
 
     override fun onWords(text: String) { silences = 0; overlay?.status(null); overlay?.clear(); bodi?.hear(text); main.postDelayed({ next() }, 60) }
@@ -150,15 +156,16 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
     override fun onProblem(message: String) {
         talking = false
+        tidyIn(TIDY)
         // A question on the card stays readable and can still be answered by touch.
         if (asking) overlay?.status(message) else { overlay?.text(message, false); voice?.say(message) }
         mood()
     }
 
-    override fun stop() { bodi?.stop() }
+    override fun stop() { bodi?.stop(); tidyIn(1500) }
     override fun answer(yes: Boolean) { voice?.stopListening(); bodi?.answer(yes); main.postDelayed({ next() }, 60) }
     override fun typingStarted() { talking = false; voice?.stopListening(); mood() }
-    override fun typed(text: String) { overlay?.clear(); bodi?.hear(text) }
+    override fun typed(text: String) { overlay?.wake(); overlay?.clear(); bodi?.hear(text); tidyIn(TIDY) }
 
     // ---- Body: what the brain can use ---------------------------------------------------------
 
@@ -184,6 +191,13 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         s.speechRate *= if (faster) 1.25f else 0.8f
         voice?.rate(s.speechRate)
     }
+
+    override fun changeVoice(): Boolean = Voices.next(voices(), voice?.current.orEmpty())?.let { useVoice(it.id) } ?: false
+    fun voices(): List<VoiceChoice> = voice?.choices().orEmpty()
+    val currentVoice get() = voice?.current.orEmpty()
+    fun useVoice(id: String): Boolean = (voice?.use(id) == true).also { if (it) App.of(this).settings.voice = id }
+    /** Only heard, so trying voices does not put a card over the list. */
+    fun sample() { quiet(true); voice?.say("Hi, I'm Bodi. This is how I sound.") }
 
     override fun watchWithMe(on: Boolean) {
         watching = on
@@ -216,6 +230,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     fun remindAloud(text: String) { if (voice?.listening != true && bodi?.busy != true) speak(text) }
 
     companion object {
+        private const val TIDY = 5000L
         /** The live service, if Bodi is switched on. Same process only. */
         @SuppressLint("StaticFieldLeak") @Volatile var running: BodiService? = null; private set
     }

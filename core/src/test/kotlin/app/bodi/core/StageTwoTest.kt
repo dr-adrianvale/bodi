@@ -60,4 +60,16 @@ class StageTwoTest {
         val t = listOf(100L, 120L, 9000L).map { Timing(How.NEW, it, it * 2) }
         assertEquals(Pace(How.NEW, 120, 240, 3), Speed.summary(t).single()); assertEquals("1.5 seconds", Speed.say(1500))
     }
+
+    @Test fun `voices are few, offline, near home and named for people`() {
+        fun v(id: String, tag: String, q: Int = 400, online: Boolean = false, installed: Boolean = true) = app.bodi.core.assist.VoiceInfo(id, java.util.Locale.forLanguageTag(tag), q, online, installed)
+        val c = app.bodi.core.assist.Voices.choices(listOf(v("us", "en-US"), v("gb-net", "en-GB", online = true), v("gb-low", "en-GB", 300), v("gb", "en-GB"), v("en-gb-language", "en-GB"), v("fr", "fr-FR"), v("gone", "en-GB", installed = false)), java.util.Locale.UK)
+        assertEquals(listOf("gb", "gb-low", "us"), c.map { it.id }); assertEquals("Voice 1, United Kingdom", c[0].title)
+        assertEquals("gb", app.bodi.core.assist.Voices.next(c, "us")?.id); assertEquals("gb", app.bodi.core.assist.Voices.next(c, "unknown")?.id); assertNull(app.bodi.core.assist.Voices.next(c.take(1), "gb"))
+    }
+
+    @Test fun `the voice changes when asked`() = runTest {
+        val b = bodi(FakePhone(video), null, store()); b.hear("use a different voice"); runCurrent(); assertTrue(body.said.last(), "only has one" in body.said.last())
+        body.voices = 3; b.hear("change your voice"); runCurrent(); assertTrue("How's this" in body.said.last())
+    }
 }

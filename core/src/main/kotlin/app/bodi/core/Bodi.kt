@@ -91,6 +91,8 @@ interface Body : Pointer {
     /** Shows a yes/no card; speech and touch both answer through [Bodi]. */
     fun showQuestion(question: String?, yesNo: Boolean = false)
     fun speakFaster(faster: Boolean)
+    /** Moves on to the phone's next voice. False if it has only one. */
+    fun changeVoice(): Boolean
     fun watchWithMe(on: Boolean)
     fun schedule(reminder: Reminder)
     fun researchSoon()
@@ -187,6 +189,7 @@ class Bodi(
             Intent.Stop -> return stop()
             Intent.WhatAreYouDoing -> return say(if (busy) doing.ifBlank { "Working on it" } + "." else "Nothing right now. What would you like?")
             Intent.Repeat -> return say(lastSaid.ifBlank { "I haven't said anything yet." })
+            Intent.ChangeVoice -> return say(if (body.changeVoice()) "How's this one? Say change your voice to hear another." else "This phone only has one voice for me. You can add more in Android's text to speech settings.")
             is Intent.SpeakFaster -> { body.speakFaster(intent.faster); return say(if (intent.faster) "Okay, faster." else "Okay, slower.") }
             is Intent.WatchWithMe -> return body.watchWithMe(intent.on)
             is Intent.Remind -> return remindMe(intent)

@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +59,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -71,6 +75,8 @@ import app.bodi.core.claims.Ruling
 import app.bodi.core.life.Life
 import app.bodi.core.life.Saved
 import app.bodi.core.life.Speed
+import app.bodi.core.llm.Provider
+import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF0A0B10)
 private val Soft = Color(0xB3FFFFFF)
@@ -102,6 +108,7 @@ class MainActivity : ComponentActivity() {
         DisposableEffect(Unit) { val off = app.store.onChange { l: Life -> runOnUiThread { life = l } }; onDispose(off) }
         var explain by remember { mutableStateOf(false) }
         var brain by remember { mutableStateOf(false) }
+        var voices by remember { mutableStateOf(false) }
         refresh // Read so returning from Android's settings redraws the checklist.
 
         val on = BodiService.running != null
@@ -141,10 +148,16 @@ class MainActivity : ComponentActivity() {
                         paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Color.White, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
                     }
                 }
-                item { TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) } }
+                item {
+                    Row {
+                        TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) }
+                        if (on) TextButton({ voices = true }) { Text("Bodi's voice", color = Accent, fontSize = 16.sp) }
+                    }
+                }
             }
         }
         if (explain) Explain { yes -> explain = false; if (yes) startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        if (voices) VoicePicker { voices = false }
         if (brain) Brain(app) { brain = false; refresh++ }
     }
 
@@ -193,6 +206,28 @@ class MainActivity : ComponentActivity() {
     )
 
     @Composable
+    private fun VoicePicker(done: () -> Unit) {
+        val bodi = BodiService.running
+        val choices = remember { bodi?.voices().orEmpty() }
+        var now by remember { mutableStateOf(bodi?.currentVoice.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = done, title = { Text("Bodi's voice") }, confirmButton = { TextButton(done) { Text("Done") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Tap one to hear it. They all work without internet.", Modifier.padding(bottom = 8.dp), color = Soft)
+                    choices.forEach { v ->
+                        TextButton({ if (bodi?.useVoice(v.id) == true) { now = v.id; bodi.sample() } }, Modifier.fillMaxWidth().semantics { selected = v.id == now }) {
+                            Text(if (v.id == now) "${v.title}  ✓" else v.title, Modifier.fillMaxWidth(), color = if (v.id == now) Color.White else Soft, fontSize = 17.sp)
+                        }
+                    }
+                    if (choices.size < 2) Text("This phone has only one voice.", color = Soft)
+                    TextButton({ runCatching { startActivity(Intent("com.android.settings.TTS_SETTINGS")) } }) { Text("Get more voices", color = Accent) }
+                }
+            },
+        )
+    }
+
+    @Composable
     private fun Brain(app: App, done: () -> Unit) {
         val s = app.settings
         var provider by remember { mutableStateOf(s.provider) }
@@ -200,26 +235,53 @@ class MainActivity : ComponentActivity() {
         var url by remember { mutableStateOf(s.baseUrl) }
         var fast by remember { mutableStateOf(s.fastModel) }
         var deep by remember { mutableStateOf(s.deepModel) }
+        var missing by remember { mutableStateOf(false) }
+        var checking by remember { mutableStateOf(false) }
+        var problem by remember { mutableStateOf("") }
+        val scope = rememberCoroutineScope()
+        // A key typed for one service must never be sent to another.
+        val same = provider == s.provider && (provider != Provider.OTHER || url.trim() == s.baseUrl)
+
+        fun save() {
+            if (!same) s.apiKey = ""
+            s.provider = provider; s.baseUrl = if (provider == Provider.OTHER) url else ""; s.fastModel = fast; s.deepModel = deep
+            if (key.isNotBlank()) s.apiKey = key
+            s.changed(); done()
+        }
+
+        fun checkAndSave() {
+            // After a failed check the button says "Save anyway", for a phone that is offline or a busy service.
+            if (problem.isNotEmpty()) return save()
+            val llm = provider.connect(key.ifBlank { if (same) s.apiKey else "" }, url, fast, deep)
+            if (llm == null) { missing = true; return }
+            checking = true
+            scope.launch { problem = Provider.check(llm).orEmpty(); checking = false; if (problem.isEmpty()) save() }
+        }
+
+        fun changed() { problem = ""; missing = false }
         AlertDialog(
             onDismissRequest = done, title = { Text("Bodi's brain") },
-            confirmButton = {
-                TextButton({
-                    // A key typed for one service must never be sent to another.
-                    if (provider != s.provider || url.trim() != s.baseUrl) s.apiKey = ""
-                    s.provider = provider; s.baseUrl = if (provider == Provider.OTHER) url else ""; s.fastModel = fast; s.deepModel = deep
-                    if (key.isNotBlank()) s.apiKey = key
-                    s.changed(); done()
-                }) { Text("Save") }
-            },
+            confirmButton = { TextButton(::checkAndSave, enabled = !checking) { Text(if (checking) "Checking…" else if (problem.isNotEmpty()) "Save anyway" else "Save") } },
             dismissButton = { TextButton(done) { Text("Cancel") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row { Provider.entries.forEach { p -> TextButton({ if (p != provider) { provider = p; fast = ""; deep = "" } }) { Text(p.title, color = if (p == provider) Color.White else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal) } } }
-                    Text(if (provider == Provider.CLAUDE) "Get a key at platform.claude.com." else "Any service with an OpenAI-style address. It can't search the web for you, so Bodi will say when something wasn't looked up.", color = Soft)
-                    if (provider == Provider.OTHER) OutlinedTextField(url, { url = it }, label = { Text("Address (https://…/v1)") }, singleLine = true)
-                    OutlinedTextField(key, { key = it }, label = { Text(if (s.ready && provider == s.provider) "Key (saved)" else "Key") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(fast, { fast = it }, label = { Text("Fast model") }, placeholder = { Text(provider.fast) }, singleLine = true)
-                    OutlinedTextField(deep, { deep = it }, label = { Text("Research model") }, placeholder = { Text(provider.deep) }, singleLine = true)
+                    Provider.entries.chunked(3).forEach { row ->
+                        Row {
+                            row.forEach { p ->
+                                TextButton({ if (p != provider) { provider = p; key = ""; fast = ""; deep = ""; changed() } }, Modifier.semantics { selected = p == provider }, enabled = !checking) {
+                                    Text(p.title, color = if (p == provider) Color.White else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal)
+                                }
+                            }
+                        }
+                    }
+                    Text(provider.note, color = Soft)
+                    if (provider.keyPage.isNotEmpty()) TextButton({ runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(provider.keyPage))) } }) { Text("Get a ${provider.title} key", color = Accent) }
+                    if (provider == Provider.OTHER) OutlinedTextField(url, { url = it; changed() }, label = { Text("Address (https://…/v1)") }, singleLine = true, enabled = !checking)
+                    OutlinedTextField(key, { key = it; changed() }, label = { Text(if (same && s.ready) "Key (saved)" else "Paste your key") }, singleLine = true, enabled = !checking, visualTransformation = PasswordVisualTransformation())
+                    OutlinedTextField(fast, { fast = it; changed() }, label = { Text("Fast model") }, placeholder = { Text(provider.fast) }, singleLine = true, enabled = !checking)
+                    OutlinedTextField(deep, { deep = it; changed() }, label = { Text("Research model") }, placeholder = { Text(provider.deep) }, singleLine = true, enabled = !checking)
+                    val wrong = problem.ifEmpty { if (!missing) "" else if (provider == Provider.OTHER) "Add the address and a fast model first." else "Paste your key first." }
+                    if (wrong.isNotEmpty()) Text(wrong, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFFFFB4A9))
                 }
             },
         )

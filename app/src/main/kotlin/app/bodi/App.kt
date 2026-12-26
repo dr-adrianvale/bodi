@@ -9,9 +9,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import app.bodi.core.life.LifeStore
-import app.bodi.core.llm.ClaudeLlm
 import app.bodi.core.llm.Llm
-import app.bodi.core.llm.OpenAiStyleLlm
+import app.bodi.core.llm.Provider
 import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -38,11 +37,6 @@ class App : Application() {
     }
 }
 
-enum class Provider(val title: String, val baseUrl: String, val fast: String, val deep: String) {
-    CLAUDE("Claude", "", ClaudeLlm.FAST_MODEL, ClaudeLlm.DEEP_MODEL),
-    OTHER("Other", "", "", "");
-}
-
 /** Preferences. The AI key is encrypted with a key that never leaves this phone's secure hardware. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -53,6 +47,7 @@ class Settings(context: Context) {
     var baseUrl by text("baseUrl")
     var fastModel by text("fastModel")
     var deepModel by text("deepModel")
+    var voice by text("voice")
     var speechRate: Float
         get() = prefs.getFloat("rate", 1.05f)
         set(v) = prefs.edit { putFloat("rate", v.coerceIn(0.5f, 3f)) }
@@ -70,7 +65,7 @@ class Settings(context: Context) {
             prefs.edit { putString("key", listOf(c.iv, sealed).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }) }
         }
 
-    val ready get() = if (provider == Provider.CLAUDE) prefs.contains("key") else baseUrl.isNotBlank() && fastModel.isNotBlank()
+    val ready get() = if (provider != Provider.OTHER) prefs.contains("key") else baseUrl.isNotBlank() && fastModel.isNotBlank()
 
     private var cached: Llm? = null
     fun changed() { cached = null }
@@ -78,10 +73,7 @@ class Settings(context: Context) {
     @Synchronized
     fun llm(): Llm? {
         if (!ready) return null
-        return cached ?: when (provider) {
-            Provider.CLAUDE -> apiKey.takeIf { it.isNotEmpty() }?.let { ClaudeLlm(it, fastModel.ifBlank { Provider.CLAUDE.fast }, deepModel.ifBlank { Provider.CLAUDE.deep }) }
-            Provider.OTHER -> OpenAiStyleLlm(apiKey, baseUrl, fastModel, deepModel.ifBlank { fastModel })
-        }.also { cached = it }
+        return cached ?: provider.connect(apiKey, baseUrl, fastModel, deepModel).also { cached = it }
     }
 
     private fun secret(): SecretKey {
