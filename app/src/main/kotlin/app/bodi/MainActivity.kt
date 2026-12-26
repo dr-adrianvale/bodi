@@ -81,6 +81,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import app.bodi.core.claims.Ruling
 import app.bodi.core.life.Fact
 import app.bodi.core.life.Life
@@ -92,10 +102,22 @@ import app.bodi.core.llm.Provider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val Ink = Color(0xFF0A0B10)
-private val Soft = Color(0xB3FFFFFF)
-private val Faint = Color(0x99FFFFFF)
-private val Accent = Color(0xFF9DB2FF)
+private val Ink = Color(Skin.INK)
+private val Paper = Color(Skin.PAPER)
+private val Accent = Color(Skin.VOLT)
+private val Soft = Color(0xFFB9BCAE)
+private val Faint = Color(0xFF9A9D90)
+private val Panel = Color(0xFF1B1F15)
+
+/** For headlines. */
+private val Loud = FontFamily(Font(R.font.display, FontWeight.Bold))
+/** For everything else. */
+private val Plain = FontFamily(Font(R.font.words, FontWeight.Normal), Font(R.font.words_strong, FontWeight.SemiBold))
+private val Letters = Typography().run {
+    fun TextStyle.plain() = copy(fontFamily = Plain)
+    copy(bodyLarge = bodyLarge.plain().copy(letterSpacing = 0.sp), bodyMedium = bodyMedium.plain(), bodySmall = bodySmall.plain(), labelLarge = labelLarge.plain().copy(fontWeight = FontWeight.SemiBold), labelMedium = labelMedium.plain(),
+        titleLarge = titleLarge.plain(), headlineSmall = headlineSmall.copy(fontFamily = Loud, fontWeight = FontWeight.Bold))
+}
 
 class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
@@ -105,7 +127,8 @@ class MainActivity : ComponentActivity() {
         val clear = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(clear, clear)
         super.onCreate(b)
-        setContent { MaterialTheme(darkColorScheme(primary = Accent, background = Ink, surface = Color(0xFF14161F))) { Home() } }
+        if (b == null) askWhatFor(intent)
+        setContent { MaterialTheme(darkColorScheme(primary = Accent, onPrimary = Ink, background = Ink, onSurface = Paper, onSurfaceVariant = Soft, surface = Panel, surfaceContainerHigh = Panel, surfaceContainerHighest = Color(0xFF2A2F22), outline = Faint), typography = Letters) { Home() } }
     }
 
     override fun onResume() {
@@ -130,25 +153,28 @@ class MainActivity : ComponentActivity() {
         var explain by remember { mutableStateOf(false) }
         var brain by remember { mutableStateOf(false) }
         var voices by remember { mutableStateOf(false) }
+        var check by remember { mutableStateOf(false) }
         refresh // Read so returning from Android's settings redraws the checklist.
 
         val inset = WindowInsets.safeDrawing.asPaddingValues()
-        Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF252B57), Ink), Offset(300f, 100f), 1500f))) {
+        Box(Modifier.fillMaxSize().background(Ink)) {
+            Contours(Modifier.fillMaxSize())
             key(page) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, inset.calculateTopPadding() + 28.dp, 20.dp, inset.calculateBottomPadding() + 108.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    if (page != Page.TODAY) item { Text(page.title, Modifier.semantics { heading() }, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, color = Color.White) }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, inset.calculateTopPadding() + 24.dp, 18.dp, inset.calculateBottomPadding() + 108.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (page != Page.TODAY) item { Text(page.title, Modifier.semantics { heading() }, fontFamily = Loud, fontSize = 60.sp, lineHeight = 58.sp, fontWeight = FontWeight.Bold, letterSpacing = (-2.4).sp, color = Paper) }
                     when (page) {
                         Page.TODAY -> today(app, life, { explain = true }, { brain = true })
                         Page.SAVED -> saved(app, life)
                         Page.MEMORY -> memory(app, life)
-                        Page.SETTINGS -> settings(app, life, { brain = true }, { voices = true })
+                        Page.SETTINGS -> settings(app, life, { brain = true }, { voices = true }, { check = true })
                     }
                 }
             }
             Tabs(page, Modifier.align(Alignment.BottomCenter).padding(bottom = inset.calculateBottomPadding() + 16.dp)) { page = it }
         }
         if (explain) Explain { yes -> explain = false; if (yes) startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        if (voices) VoicePicker { voices = false }
+        if (voices) { if (app.settings.line() != null) LiveVoicePicker(app) { voices = false } else VoicePicker { voices = false } }
+        if (check) CheckPage { check = false }
         if (brain) Brain(app) { brain = false; refresh++ }
     }
 
@@ -158,12 +184,12 @@ class MainActivity : ComponentActivity() {
         val people = has(Manifest.permission.READ_CONTACTS)
         val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
         val onTime = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        item { Hero(on && mic) }
+        item { Hero(on && mic, app.settings.line() != null) }
         life.unfinished?.takeIf { System.currentTimeMillis() - it.at < Unfinished.KEPT_MS }?.let { u ->
             item {
                 Glass {
                     Heading("Not finished")
-                    Text(u.request, color = Color.White, fontSize = 17.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Text(u.request, color = Paper, fontSize = 17.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     if (u.left.isNotEmpty()) Text("Still to do: ${u.left.joinToString(", ")}", Modifier.padding(top = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     Row {
                         TextButton({ BodiService.running?.typed("carry on") }, enabled = on) { Text("Carry on", color = Accent, fontSize = 16.sp) }
@@ -188,7 +214,12 @@ class MainActivity : ComponentActivity() {
             Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }
         } } }
         if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { f -> Line(f.name, if (f.everyDays == 1) "every day" else "every ${f.everyDays} days") { app.store.update { l -> l.copy(friends = l.friends - f) } } } } }
-        item { Glass { Heading("Just say"); TRY.forEach { Text(it, Modifier.padding(vertical = 5.dp), color = Soft, fontSize = 17.sp) } } }
+        item {
+            Column(Modifier.fillMaxWidth().padding(6.dp, 18.dp, 6.dp, 0.dp)) {
+                Text("Just say", Modifier.padding(bottom = 10.dp).semantics { heading() }, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                TRY.forEach { Text(it, Modifier.padding(vertical = 7.dp), color = Paper, fontFamily = Loud, fontWeight = FontWeight.Bold, fontSize = 27.sp, lineHeight = 31.sp, letterSpacing = (-.7).sp) }
+            }
+        }
     }
 
     private fun LazyListScope.saved(app: App, life: Life) {
@@ -202,7 +233,7 @@ class MainActivity : ComponentActivity() {
             Glass {
                 Heading("What you've asked")
                 Row(Modifier.fillMaxWidth().toggleable(life.keepHistory, role = Role.Switch) { yes -> app.store.update { it.copy(keepHistory = yes) } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Keep this list", Modifier.weight(1f), color = Color.White, fontSize = 17.sp)
+                    Text("Keep this list", Modifier.weight(1f), color = Paper, fontSize = 17.sp)
                     Switch(life.keepHistory, null)
                 }
                 if (life.history.isEmpty()) Text("Nothing yet.", color = Soft, fontSize = 16.sp)
@@ -211,7 +242,7 @@ class MainActivity : ComponentActivity() {
         }
         items(life.history, key = { it.id }) { e ->
             Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics(mergeDescendants = true) {}) {
-                Text(e.asked, color = Color.White, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(e.asked, color = Paper, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (e.answer.isNotBlank()) Text(e.answer, color = Soft, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Text(android.text.format.DateUtils.getRelativeTimeSpanString(e.at).toString(), color = Faint, fontSize = 13.sp)
             }
@@ -223,10 +254,10 @@ class MainActivity : ComponentActivity() {
         var editing by remember { mutableStateOf<Fact?>(null) }
         Heading("What Bodi remembers")
         Text("Only what you tell it, kept on this phone. When you ask for something that needs thinking, it goes along to your AI service.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
-        if (facts.isEmpty()) Text("Try: “Remember my mum is Abena.” Then: “Message my mum.”", Modifier.padding(vertical = 6.dp), color = Color.White, fontSize = 17.sp, lineHeight = 25.sp)
+        if (facts.isEmpty()) Text("Try: “Remember my mum is Abena.” Then: “Message my mum.”", Modifier.padding(vertical = 6.dp), color = Paper, fontSize = 17.sp, lineHeight = 25.sp)
         facts.forEach { f ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(f.text, Modifier.weight(1f).padding(vertical = 8.dp), color = Color.White, fontSize = 17.sp)
+                Text(f.text, Modifier.weight(1f).padding(vertical = 8.dp), color = Paper, fontSize = 17.sp)
                 TextButton({ editing = f }, Modifier.semantics { contentDescription = "Change ${f.text}" }) { Text("Change", color = Soft) }
             }
         }
@@ -258,8 +289,9 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Bodi was asked to call someone and isn't allowed to yet. */
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra(CALLS, false)) ask.launch(CALL_PERMISSIONS) }
+    /** Bodi was asked for something it isn't allowed to do yet. */
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); askWhatFor(i) }
+    private fun askWhatFor(i: Intent) { i.getStringArrayExtra(ASK)?.filterNot(::has)?.let { if (it.isNotEmpty()) ask.launch(it.toTypedArray()) } }
 
     @Composable
     private fun HeyBodi(app: App) = Glass {
@@ -278,16 +310,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun LazyListScope.settings(app: App, life: Life, brain: () -> Unit, voices: () -> Unit) {
+    private fun LazyListScope.settings(app: App, life: Life, brain: () -> Unit, voices: () -> Unit, check: () -> Unit) {
+        item { HeyBodi(app) }
         item {
             Glass {
                 Choice("Bodi's brain", if (app.settings.ready) "${app.settings.provider.title}, key saved on this phone" else "Not connected yet", brain)
+                if (app.settings.ready && app.settings.provider == Provider.GEMINI) {
+                    var together by remember(refresh) { mutableStateOf(!app.settings.takeTurns) }
+                    Toggle("Talk and listen at once", "While you talk, your voice goes straight to Google with your key. On Google's free plan, it may use it to improve its products", together, true) { yes -> together = yes; app.settings.takeTurns = !yes; refresh++ }
+                }
+                Choice("Check Bodi", "Tries every part on this phone and says what works", check)
                 Choice("Bodi's voice", if (BodiService.running != null) "Pick the one you like" else "Turn Bodi on first", voices, enabled = BodiService.running != null)
                 Choice("Phone calls", if (has(Manifest.permission.CALL_PHONE)) "Say “call Mum”, “answer” or “hang up”" else "Let Bodi call, answer and hang up for you", { ask.launch(CALL_PERMISSIONS) }, enabled = !has(Manifest.permission.CALL_PHONE))
                 Choice("Accessibility", "Turn Bodi on or off", { startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) })
             }
         }
-        item { HeyBodi(app) }
         item {
             Glass {
                 Heading("Without looking")
@@ -299,7 +336,7 @@ class MainActivity : ComponentActivity() {
         if (paces.isNotEmpty()) item {
             Glass {
                 Heading("Speed on this phone")
-                paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Color.White, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
+                paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Paper, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
             }
         }
         item { Text("Bodi ${packageManager.getPackageInfo(packageName, 0).versionName}. There is no Bodi server: what it knows stays on this phone, apart from what you ask your AI service.", Modifier.padding(horizontal = 20.dp), color = Faint, fontSize = 14.sp, lineHeight = 20.sp) }
@@ -307,26 +344,46 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Tabs(now: Page, modifier: Modifier, go: (Page) -> Unit) = Row(
-        modifier.clip(CircleShape).background(Color(0xF0222738)).border(1.dp, Color(0x33FFFFFF), CircleShape).padding(5.dp).selectableGroup(),
+        modifier.clip(CircleShape).background(Color(0xF2242A1B)).border(1.dp, Color(0x33FFFFFF), CircleShape).padding(5.dp).selectableGroup(),
     ) {
         Page.entries.forEach { p ->
             Text(
                 p.title,
-                Modifier.clip(CircleShape).background(if (p == now) Color(0x2EFFFFFF) else Color.Transparent).selectable(p == now, role = Role.Tab) { go(p) }.heightIn(min = 48.dp).padding(horizontal = 13.dp).wrapContentHeight(),
-                color = if (p == now) Color.White else Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                Modifier.clip(CircleShape).background(if (p == now) Accent else Color.Transparent).selectable(p == now, role = Role.Tab) { go(p) }.heightIn(min = 48.dp).padding(horizontal = 13.dp).wrapContentHeight(),
+                color = if (p == now) Ink else Soft, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
             )
         }
     }
 
     @Composable
-    private fun Hero(ready: Boolean) = Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Canvas(Modifier.size(112.dp)) {
-            drawCircle(Brush.radialGradient(listOf(Color(0x556C7BFF), Color.Transparent)), size.minDimension / 2)
-            drawCircle(Brush.radialGradient(0f to Color.White, .18f to Color(0xFFBFE9FF), .62f to Color(0xFF6C7BFF), 1f to Color(0xFFB06CFF), center = Offset(size.width * .4f, size.height * .38f), radius = size.width * .45f), size.minDimension * .34f)
+    private fun Hero(ready: Boolean, live: Boolean) = Column(Modifier.fillMaxWidth().padding(6.dp, 0.dp, 6.dp, 18.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Bodi", Modifier.weight(1f).semantics { heading() }, color = Accent, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Canvas(Modifier.size(64.dp)) {
+                drawCircle(Brush.radialGradient(listOf(Accent.copy(alpha = .35f), Color.Transparent)), size.minDimension / 2)
+                drawCircle(Brush.radialGradient(0f to Color.White, .16f to Color(0xFFF2FFBE), .5f to Accent, .84f to Color(0xFF6F8F12), 1f to Color(0xFF2A3608), center = Offset(size.width * .42f, size.height * .4f), radius = size.width * .4f), size.minDimension * .32f)
+            }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("Bodi", Modifier.semantics { heading() }, fontSize = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, color = Color.White)
-        Text(if (ready) "Ready. Tap the orb to talk." else "Your companion, on every screen.", color = Soft, fontSize = 17.sp)
+        Text(if (ready) "Say it.\nIt’s done." else "Your phone,\nby voice.", Modifier.padding(top = 44.dp), color = Paper, fontFamily = Loud, fontWeight = FontWeight.Bold, fontSize = 68.sp, lineHeight = 64.sp, letterSpacing = (-3).sp)
+        Text(when { !ready -> "A few things to turn on first."; live -> "Bodi listens while it works. Talk over it whenever you like."; else -> "Tap the orb, in any app, and talk." }, Modifier.padding(top = 16.dp, bottom = 22.dp), color = Soft, fontSize = 18.sp, lineHeight = 26.sp)
+        if (ready) Text("Talk to Bodi", Modifier.clip(CircleShape).background(Accent).clickable(role = Role.Button) { BodiService.running?.orbTapped() }.padding(28.dp, 17.dp), color = Ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    }
+
+    /** Lines like those on a map of hills, still, and drawn once. */
+    @Composable
+    private fun Contours(m: Modifier) = Canvas(m) {
+        val peak = Offset(size.width * .86f, size.height * .2f)
+        for (ring in 1..15) {
+            val path = Path()
+            for (step in 0..120) {
+                val turn = step / 120.0 * 2 * PI
+                val far = size.width * .085f * ring * (1 + .16f * sin(turn * 3 + ring * .22).toFloat() + .09f * sin(turn * 5 - ring * .31).toFloat())
+                val x = peak.x + far * cos(turn).toFloat(); val y = peak.y + far * sin(turn).toFloat() * 1.25f
+                if (step == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            drawPath(path, Accent.copy(alpha = .17f - ring * .009f), style = Stroke(1.dp.toPx()))
+        }
     }
 
     @Composable
@@ -334,7 +391,7 @@ class MainActivity : ComponentActivity() {
         val v = s.verdict
         val tone = when (v?.ruling) { Ruling.LEGIT -> Color(0xFF7BE0A5); Ruling.SCAM -> Color(0xFFFF8A80); null -> Soft; else -> Color(0xFFFFD479) }
         Text(v?.ruling?.spoken ?: s.problem.ifBlank { "Looking into it" }, color = tone, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        Text(s.title, Modifier.padding(top = 4.dp), color = Color.White, fontSize = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(s.title, Modifier.padding(top = 4.dp), color = Paper, fontSize = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (v != null) {
             Text(v.summary, Modifier.padding(top = 8.dp), color = Soft, fontSize = 16.sp, lineHeight = 23.sp)
             if (v.catch.isNotBlank()) Text("The catch: ${v.catch}", Modifier.padding(top = 6.dp), color = Soft, fontSize = 16.sp, lineHeight = 23.sp)
@@ -363,6 +420,53 @@ class MainActivity : ComponentActivity() {
     )
 
     @Composable
+    private fun CheckPage(done: () -> Unit) {
+        var now by remember { mutableStateOf("Starting") }
+        val found = remember { mutableStateListOf<Checkup.Found>() }
+        LaunchedEffect(Unit) { Checkup(this@MainActivity).run({ now = it }) { found += it }; now = "" }
+        val shape = RoundedCornerShape(26.dp)
+        AlertDialog(
+            onDismissRequest = done, title = { Text("Checking Bodi") }, shape = shape, confirmButton = { TextButton(done) { Text("Done") } },
+            dismissButton = { if (now.isEmpty()) TextButton(::shareDiary) { Text("Share a report", color = Soft) } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (now.isNotEmpty()) Text(now, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Accent, fontSize = 19.sp)
+                    found.forEach { f ->
+                        Column(Modifier.semantics(mergeDescendants = true) {}) {
+                            Text(f.part + if (f.works) ": works" else ": not working", color = if (f.works) Paper else Color(0xFFFFB4A9), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Text(f.detail, color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+                        }
+                    }
+                    if (now.isEmpty()) Text("A report lists what Bodi did since it started, without what was said or written. It can name apps and people, so look through it before you send it.", color = Faint, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            },
+        )
+    }
+
+    private fun shareDiary() {
+        val about = "Bodi ${packageManager.getPackageInfo(packageName, 0).versionName}, Android ${Build.VERSION.RELEASE}, ${Build.MANUFACTURER} ${Build.MODEL}"
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, (listOf(about) + Diary.read()).joinToString("\n")), "Share a report"))
+    }
+
+    @Composable
+    private fun LiveVoicePicker(app: App, done: () -> Unit) {
+        var now by remember { mutableStateOf(app.settings.liveVoice) }
+        AlertDialog(
+            onDismissRequest = done, title = { Text("Bodi's voice") }, confirmButton = { TextButton(done) { Text("Done") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("You'll hear it the next time you talk to Bodi.", Modifier.padding(bottom = 8.dp), color = Soft)
+                    Settings.LIVE_VOICES.forEach { v ->
+                        TextButton({ now = v; app.settings.liveVoice = v }, Modifier.fillMaxWidth().semantics { selected = v == now }) {
+                            Text(if (v == now) "$v  ✓" else v, Modifier.fillMaxWidth(), color = if (v == now) Paper else Soft, fontSize = 17.sp)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    @Composable
     private fun VoicePicker(done: () -> Unit) {
         val bodi = BodiService.running
         val choices = remember { bodi?.voices().orEmpty() }
@@ -374,7 +478,7 @@ class MainActivity : ComponentActivity() {
                     Text("Tap one to hear it. They all work without internet.", Modifier.padding(bottom = 8.dp), color = Soft)
                     choices.forEach { v ->
                         TextButton({ if (bodi?.useVoice(v.id) == true) { now = v.id; bodi.sample() } }, Modifier.fillMaxWidth().semantics { selected = v.id == now }) {
-                            Text(if (v.id == now) "${v.title}  ✓" else v.title, Modifier.fillMaxWidth(), color = if (v.id == now) Color.White else Soft, fontSize = 17.sp)
+                            Text(if (v.id == now) "${v.title}  ✓" else v.title, Modifier.fillMaxWidth(), color = if (v.id == now) Paper else Soft, fontSize = 17.sp)
                         }
                     }
                     if (choices.size < 2) Text("This phone has only one voice.", color = Soft)
@@ -427,7 +531,7 @@ class MainActivity : ComponentActivity() {
                         Row {
                             row.forEach { p ->
                                 TextButton({ if (p != provider) { provider = p; key = ""; fast = ""; deep = ""; changed() } }, Modifier.semantics { selected = p == provider }, enabled = !checking) {
-                                    Text(p.title, color = if (p == provider) Color.White else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal)
+                                    Text(p.title, color = if (p == provider) Paper else Soft, fontWeight = if (p == provider) FontWeight.Bold else FontWeight.Normal)
                                 }
                             }
                         }
@@ -448,10 +552,12 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val CALLS = "calls"
+        private const val ASK = "ask"
         private val CALL_PERMISSIONS = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
-        fun askForCalls(c: Context) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(CALLS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        val TRY = listOf("“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Message Ada saying I'm on my way.”", "“Check on Mum every week.”", "“Read the screen.”", "“Remember my mum is Abena.”", "“Show me how to send a photo.”")
+        fun askForCalls(c: Context) = askFor(c, CALL_PERMISSIONS)
+        fun askForContacts(c: Context) = askFor(c, arrayOf(Manifest.permission.READ_CONTACTS))
+        private fun askFor(c: Context, what: Array<String>) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(ASK, what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val TRY = listOf("“Text Mum I’m on my way.”", "“Open Ada’s chat and read it to me.”", "“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Check on Mum every week.”", "“Show me how to send a photo.”")
     }
 }
 
@@ -466,11 +572,11 @@ private fun Glass(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Heading(t: String, m: Modifier = Modifier) = Text(t, m.padding(bottom = 6.dp).semantics { heading() }, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+private fun Heading(t: String, m: Modifier = Modifier) = Text(t, m.padding(bottom = 6.dp).semantics { heading() }, color = Paper, fontFamily = Loud, fontSize = 26.sp, lineHeight = 30.sp, letterSpacing = (-.7).sp, fontWeight = FontWeight.Bold)
 
 @Composable
 private fun Line(a: String, b: String, remove: () -> Unit) = Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Column(Modifier.weight(1f)) { Text(a, color = Color.White, fontSize = 17.sp); Text(b, color = Soft, fontSize = 15.sp) }
+    Column(Modifier.weight(1f)) { Text(a, color = Paper, fontSize = 17.sp); Text(b, color = Soft, fontSize = 15.sp) }
     TextButton(remove, Modifier.semantics { contentDescription = "Remove $a" }) { Text("Remove", color = Soft) }
 }
 
@@ -478,20 +584,20 @@ private fun Line(a: String, b: String, remove: () -> Unit) = Row(Modifier.paddin
 private fun Todo(title: String, detail: String, done: Boolean, act: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = !done, role = Role.Button, onClickLabel = "turn on", onClick = act), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
-    Text(if (done) "On" else "Turn on", if (done) Modifier else Modifier.clip(CircleShape).background(Color.White).padding(14.dp, 7.dp), color = if (done) Color(0xFF7BE0A5) else Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+    Column(Modifier.weight(1f)) { Text(title, color = Paper, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
+    Text(if (done) "On" else "Turn on", if (done) Modifier else Modifier.clip(CircleShape).background(Accent).padding(16.dp, 8.dp), color = if (done) Accent else Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 }
 
 @Composable
 private fun Choice(title: String, detail: String, act: () -> Unit, enabled: Boolean = true) = Column(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = enabled, role = Role.Button, onClick = act).padding(vertical = 8.dp),
-) { Text(title, color = if (enabled) Color.White else Faint, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
+) { Text(title, color = if (enabled) Paper else Faint, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
 
 @Composable
 private fun Toggle(title: String, detail: String, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, color = if (enabled) Color.White else Faint, fontSize = 17.sp); if (detail.isNotEmpty()) Text(detail, color = Soft, fontSize = 15.sp) }
+    Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, color = if (enabled) Paper else Faint, fontSize = 17.sp); if (detail.isNotEmpty()) Text(detail, color = Soft, fontSize = 15.sp) }
     Switch(on, null, enabled = enabled)
 }
 

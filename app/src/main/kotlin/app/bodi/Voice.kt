@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -22,20 +24,24 @@ import app.bodi.core.wake.WakeEar
 import java.util.Locale
 
 /**
- * Ears and mouth. Prefers speech recognition that runs on the phone: it is quicker and private.
- * Main thread only.
+ * Ears and mouth for taking turns. Uses the phone's usual speech recognition, which hears names and accents far
+ * better than the small one that runs on the phone itself. That one is for when there is no internet. Main thread only.
  */
 class Voice(private val context: Context, private val events: Events) {
     interface Events { fun onWords(text: String); fun onPartial(text: String); fun onLevel(level: Float); fun onNothingHeard(); fun onSpoken(); fun onProblem(message: String) }
 
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private var onDevice = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    private val hasOwn = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    private val hasUsual = SpeechRecognizer.isRecognitionAvailable(context)
+    private var ownFails = false
+    private var onDevice = false
+    private fun online() = context.getSystemService(ConnectivityManager::class.java).run { getNetworkCapabilities(activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true }
     private var ready = false
     /** This phone's speech engine is missing or broken. Everything is still shown on the card. */
     private var mute = false
     private var hiccups = 0
-    val canListen get() = onDevice || SpeechRecognizer.isRecognitionAvailable(context)
+    val canListen get() = hasOwn || hasUsual
     private val waiting = ArrayList<String>()
     private val buffer = StringBuilder()
     private var turn = 0
@@ -133,13 +139,15 @@ class Voice(private val context: Context, private val events: Events) {
     }
 
     /** Whether sound already heard can be handed to the recogniser, so nothing said straight after "Hey Bodi" is lost. */
-    val takesSound get() = onDevice && Build.VERSION.SDK_INT >= 33 && !refusesSound
+    val takesSound get() = hasOwn && !ownFails && (!hasUsual || !online()) && Build.VERSION.SDK_INT >= 33 && !refusesSound
     private var refusesSound = false
 
     /** Listens to [sound] if there is some, and otherwise to the microphone. */
     fun listen(sound: ParcelFileDescriptor? = null) {
         if (listening) { sound?.close(); return }
         if (!canListen) return events.onProblem("This phone has no speech recognition. Hold the orb to type instead.")
+        val own = hasOwn && !ownFails && (!hasUsual || !online())
+        if (own != onDevice) { onDevice = own; reset() }
         listening = true
         val mine = ++turn
         val r = recognizer ?: (if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
@@ -155,7 +163,7 @@ class Voice(private val context: Context, private val events: Events) {
                     // Only this means the phone can't do it alone. Speech then goes to the phone's usual recogniser.
                     SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> {
                         reset()
-                        if (onDevice) { onDevice = false; listen() } else events.onNothingHeard()
+                        if (onDevice && hasUsual) { ownFails = true; listen() } else events.onNothingHeard()
                     }
                     // It doesn't take sound this way after all, so from now on it uses the microphone itself.
                     else -> if (sound != null) { refusesSound = true; reset(); listen() } else {

@@ -9,6 +9,8 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import app.bodi.core.life.LifeStore
+import app.bodi.core.live.GeminiLine
+import app.bodi.core.live.Line
 import app.bodi.core.llm.Llm
 import app.bodi.core.llm.Provider
 import java.io.File
@@ -52,6 +54,15 @@ class Settings(context: Context) {
     var heyBodi by flag("heyBodi")
     var heyWhenScreenOff by flag("heyWhenScreenOff")
     var voiceOnly by flag("voiceOnly")
+    /** Off means Bodi goes back to taking turns, using the phone's own speech. */
+    var takeTurns by flag("takeTurns")
+    var liveVoice: String
+        get() = prefs.getString("liveVoice", null) ?: LIVE_VOICES.first()
+        set(v) = prefs.edit { putString("liveVoice", v) }
+
+    /** How to reach a model that talks and listens at once, or null if this service has none. */
+    fun line(): Line? = lineStandIn ?: if (takeTurns || provider != Provider.GEMINI || !ready) null else apiKey.ifEmpty { null }?.let { GeminiLine(it) }
+    internal var lineStandIn: Line? = null
 
     /** Numbers describing the owner's voice, or null. Kept as safely as the AI key. */
     var voicePrint: FloatArray?
@@ -111,5 +122,8 @@ class Settings(context: Context) {
         override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: String) { prefs.edit { putString(name, value.trim()) }; cached = null }
     }
 
-    private companion object { const val AES = "AES/GCM/NoPadding" }
+    companion object {
+        private const val AES = "AES/GCM/NoPadding"
+        val LIVE_VOICES = listOf("Fola", "Kore", "Puck", "Aoede", "Charon", "Orus")
+    }
 }

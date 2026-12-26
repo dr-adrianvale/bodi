@@ -13,8 +13,8 @@ android {
         applicationId = "app.bodi"
         minSdk = 29
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.7.0"
+        versionCode = 8
+        versionName = "0.8.0"
         // Real phones. `-Pemulator` adds the processor that emulators have.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") + if (providers.gradleProperty("emulator").isPresent) listOf("x86_64") else emptyList() }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

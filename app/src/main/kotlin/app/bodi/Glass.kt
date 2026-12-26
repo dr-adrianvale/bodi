@@ -36,7 +36,7 @@ class GlassDrawable(private val radius: Float, private val density: Float, priva
     override fun onBoundsChange(b: android.graphics.Rect) {
         r.set(b)
         // White text needs 4.5:1 contrast even over a white app; without blur, busy pictures need more.
-        fill.color = if (blurred) Color.argb(172, 16, 18, 26) else Color.argb(224, 18, 20, 28)
+        fill.color = if (blurred) Color.argb(172, 17, 20, 14) else Color.argb(228, 19, 22, 16)
         sheen.shader = LinearGradient(0f, r.top, 0f, r.bottom, intArrayOf(Color.argb(26, 255, 255, 255), Color.argb(8, 255, 255, 255), Color.TRANSPARENT), floatArrayOf(0f, .35f, 1f), Shader.TileMode.CLAMP)
         rim.shader = LinearGradient(r.left, r.top, r.right, r.bottom, intArrayOf(Color.argb(130, 255, 255, 255), Color.argb(28, 255, 255, 255), Color.argb(70, 255, 255, 255)), null, Shader.TileMode.CLAMP)
     }
@@ -52,6 +52,13 @@ class GlassDrawable(private val radius: Float, private val density: Float, priva
     override fun setAlpha(a: Int) = Unit
     override fun setColorFilter(f: ColorFilter?) = Unit
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
+/** Bodi's colours. The app's own pages use the same. */
+object Skin {
+    const val INK = 0xFF0C0E09.toInt()
+    const val PAPER = 0xFFF5F4EE.toInt()
+    const val VOLT = 0xFFD3F84B.toInt()
 }
 
 /** The whole display, including behind the status and navigation bars, which is how Android measures what is on it. */
@@ -130,7 +137,7 @@ class OrbView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         val r = minOf(w, h) / 2f
-        paint.shader = RadialGradient(w / 2f - r * .28f, h / 2f - r * .34f, r * 1.25f, intArrayOf(Color.WHITE, 0xFFBFE9FF.toInt(), 0xFF6C7BFF.toInt(), 0xFFB06CFF.toInt()), floatArrayOf(0f, .18f, .62f, 1f), Shader.TileMode.CLAMP)
+        paint.shader = RadialGradient(w / 2f - r * .28f, h / 2f - r * .34f, r * 1.25f, intArrayOf(Color.WHITE, 0xFFF2FFBE.toInt(), Skin.VOLT, 0xFF6F8F12.toInt(), 0xFF2A3608.toInt()), floatArrayOf(0f, .16f, .5f, .84f, 1f), Shader.TileMode.CLAMP)
     }
 
     override fun onDraw(c: Canvas) {
@@ -140,7 +147,7 @@ class OrbView(context: Context) : View(context) {
         val r = minOf(width, height) / 2f
         c.drawCircle(width / 2f, height / 2f, r * (.62f + .08f * pulse), paint)
         if (mood != Mood.IDLE) {
-            halo.color = Color.argb((90 + 130 * pulse).toInt().coerceIn(0, 255), 200, 220, 255)
+            halo.color = Color.argb((110 + 130 * pulse).toInt().coerceIn(0, 255), 211, 248, 75)
             c.drawCircle(width / 2f, height / 2f, r * (.74f + .2f * pulse), halo)
             postInvalidateOnAnimation()
         }
@@ -170,7 +177,7 @@ class SpotlightView(context: Context) : View(context) {
         set(v) { field = v; invalidate() }
     private val d = resources.displayMetrics.density
     private val shade = Paint().apply { color = Color.argb(120, 0, 0, 0) }
-    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * d; color = 0xFFFFD60A.toInt() }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4 * d; color = Skin.VOLT }
     private val path = android.graphics.Path().apply { fillType = android.graphics.Path.FillType.EVEN_ODD }
 
     override fun onDraw(c: Canvas) {

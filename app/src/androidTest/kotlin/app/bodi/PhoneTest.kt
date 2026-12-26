@@ -12,6 +12,11 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.bodi.core.live.Line
+import app.bodi.core.live.LiveCall
+import app.bodi.core.live.LiveEvent
+import app.bodi.core.live.LiveSetup
+import app.bodi.core.live.Wire
 import app.bodi.core.llm.Llm
 import app.bodi.core.llm.Message
 import app.bodi.core.llm.Part
@@ -183,6 +188,75 @@ class PhoneTest {
     }
 
     @Test fun writesATextButSendsNothingWithoutAYes() {
+        knowsZainab()
+        ask("text Zainab saying running late")
+        Log.i(TAG, "draft after " + timed { waitFor("the draft", 30_000) { "running late" in appText() } } + " ms, card: ${card()}")
+        waitFor("the question", 25_000) { "Send “running late” to Zainab?" in card() }; photo("question")
+        ask("no"); waitFor("the answer") { "not sent" in card() }
+        assertTrue("still in the box", "running late" in appText())
+    }
+
+    /** Only the model is pretend. The microphone, loudspeaker, screen and messaging app are the phone's own. */
+    @Test fun talksListensAndWorksAtOnceAndSendsAText() {
+        knowsZainab(); shell("am force-stop com.android.settings"); shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1000)
+        val m = Model(); val service = BodiService.running!!
+        App.of(context).settings.lineStandIn = m
+        try {
+            val start = SystemClock.uptimeMillis(); test.runOnMainSync { service.orbTapped() }
+            waitFor("sound from the microphone") { m.sound > 0 }; Log.i(TAG, "listening ${SystemClock.uptimeMillis() - start} ms after the tap")
+            Log.i(TAG, "recording: " + shell("dumpsys audio").lines().filter { "app.bodi" in it && "src:" in it }.takeLast(2))
+
+            m.on(LiveEvent.Heard("Open settings and go to connected devices"))
+            val list = m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}""")
+            val item = Regex("\\[(\\d+)][^\n]*Connected devices").find(list)?.groupValues?.get(1) ?: throw AssertionError(list)
+            Log.i(TAG, "pressed in " + timed { val page = m.does("act", """{"steps":[{"do":"tap","ref":$item}]}"""); assertTrue(page, "Pair new device" in page) } + " ms")
+
+            m.on(LiveEvent.Heard("Now text Zainab saying running late"))
+            val question = m.does("message", """{"to":"Zainab","text":"running late"}""")
+            assertTrue(question, "Send “running late” to Zainab?" in question)
+            m.on(LiveEvent.Voice(tone(1500))); m.on(LiveEvent.Said("Send “running late” to Zainab?"))
+            SystemClock.sleep(400); val before = m.sound; SystemClock.sleep(500)
+            assertTrue("it listens while it talks: $before, ${m.sound}", m.sound > before); photo("live")
+            m.on(LiveEvent.TurnOver); SystemClock.sleep(1500)
+            assertTrue("nothing goes without a yes", "running late" !in shell("content query --uri content://sms/sent --projection body"))
+            m.on(LiveEvent.Heard("Yes"))
+            val end = m.does("answered", """{"answer":"yes"}"""); Log.i(TAG, "after the yes: $end")
+            waitFor("the text to be sent") { "running late" in shell("content query --uri content://sms --projection body:type") .lines().filter { "type=1" !in it && "type=3" !in it }.joinToString() }
+            m.does("goodbye"); waitFor("the end of the conversation") { quiet() }
+            Log.i(TAG, "diary: " + Diary.read().joinToString(" | "))
+            assertTrue("the diary keeps no words", Diary.read().none { "running late" in it })
+        } finally { App.of(context).settings.lineStandIn = null; test.runOnMainSync { service.lendMicrophone(true); service.lendMicrophone(false) } }
+    }
+
+    @Test fun theCheckUpSaysWhatWorks() {
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Set up" in appText() || "Just say" in appText() }
+        press("Settings"); waitFor("the settings") { "Check Bodi" in appText() }; press("Check Bodi")
+        waitFor("the results", 60_000) { "Seeing the screen: works" in appText() && "Share a report" in appText() }; photo("checkup"); press("Done")
+    }
+
+    private inner class Model : Line {
+        @Volatile var sound = 0; private var out: (LiveEvent) -> Unit = {}; private var ids = 0
+        private val results = java.util.concurrent.LinkedBlockingQueue<String>()
+        fun on(e: LiveEvent) = out(e)
+        fun does(name: String, json: String = "{}"): String {
+            on(LiveEvent.Calls(listOf(LiveCall("c${ids++}", name, Json.parseToJsonElement(json) as JsonObject))))
+            return results.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: throw AssertionError("No answer to $name. Card: ${card()}")
+        }
+        override fun open(setup: LiveSetup, on: (LiveEvent) -> Unit): Wire {
+            out = on; on(LiveEvent.Ready)
+            return object : Wire {
+                override fun sound(pcm: ByteArray) { sound += pcm.size }
+                override fun words(text: String) = Unit
+                override fun picture(picture: app.bodi.core.action.Picture) = Unit
+                override fun answer(call: LiveCall, result: String) { results += result }
+                override fun close() = Unit
+            }
+        }
+    }
+
+    private fun tone(ms: Int) = LiveVoice.bytes(ShortArray(24 * ms) { (kotlin.math.sin(it * 2 * Math.PI * 300 / 24_000) * 9000).toInt().toShort() })
+
+    private fun knowsZainab() {
         shell("content insert --uri content://com.android.contacts/raw_contacts --bind account_type:s: --bind account_name:s:")
         val id = Regex("_id=(\\d+)").findAll(shell("content query --uri content://com.android.contacts/raw_contacts --projection _id")).last().groupValues[1]
         fun data(kind: String, value: String) = shell("content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/$kind --bind data1:s:$value")
@@ -190,11 +264,6 @@ class PhoneTest {
         // The first start of the messaging app can take a slow emulator half a minute, which is not what this tests.
         shell("am start -a android.intent.action.SENDTO -d smsto:+15550100123"); waitFor("the messaging app", 90_000) { "SMS" in appText() || nodes().any { it.isEditable } }
         shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500)
-        ask("text Zainab saying running late")
-        Log.i(TAG, "draft after " + timed { waitFor("the draft", 30_000) { "running late" in appText() } } + " ms, card: ${card()}")
-        waitFor("the question", 25_000) { "Send “running late” to Zainab?" in card() }; photo("question")
-        ask("no"); waitFor("the answer") { "not sent" in card() }
-        assertTrue("still in the box", "running late" in appText())
     }
 
     @Test fun theOrbStaysClearOfATallCard() {

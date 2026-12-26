@@ -79,6 +79,8 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
     @Volatile private var turn = 0
     /** The rest of the sentence goes here once the phrase has been heard. */
     @Volatile private var onwards: ParcelFileDescriptor.AutoCloseOutputStream? = null
+    /** Or here, for a live conversation. */
+    @Volatile private var taker: ((ByteArray) -> Unit)? = null
     private var worker: Thread? = null
     private var wanted = false
 
@@ -105,8 +107,11 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
         read
     }.getOrNull()
 
+    /** Gives [to] everything since just after the phrase, on the main thread, until [stop] or [letGo]. */
+    fun handOver(to: (ByteArray) -> Unit) { taker = to }
+
     /** The recogniser has heard enough. */
-    fun letGo() { onwards?.let { o -> onwards = null; runCatching { o.close() } } }
+    fun letGo() { taker = null; onwards?.let { o -> onwards = null; runCatching { o.close() } } }
 
     @SuppressLint("MissingPermission") // Only started once the microphone is allowed; without it this throws, and is caught.
     private fun listen(mine: Int) {
@@ -124,6 +129,11 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
                 val n = mic.read(pcm, 0, pcm.size)
                 if (n < 0) error("microphone lost")
                 if (n < pcm.size) continue
+                taker?.let { to ->
+                    val said = held.orEmpty() + pcm.copyOf(); held = null
+                    main.post { if (mine == turn && taker === to) said.forEach { to(bytes(it)) } }
+                }
+                if (taker != null) continue
                 val out = onwards
                 if (out != null) {
                     runCatching { held?.forEach { out.write(bytes(it)) }; out.write(bytes(pcm)) }.onFailure { letGo() }

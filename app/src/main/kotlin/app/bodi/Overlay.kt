@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
 import android.graphics.RectF
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
@@ -41,13 +40,13 @@ class Overlay(private val context: Context, private val actions: Actions) {
         flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
     }
 
-    private val status = label(13f, 0xB3FFFFFF.toInt(), medium = true)
-    private val words = label(18f, Color.WHITE).apply { setLineSpacing(0f, 1.18f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
+    private val status = label(14f, Skin.VOLT, medium = true)
+    private val words = label(20f, Skin.PAPER).apply { setLineSpacing(0f, 1.2f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE }
     private val scroll = object : ScrollView(context) {
         override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec((size.y * .22f).toInt(), MeasureSpec.AT_MOST))
     }.apply { isVerticalScrollBarEnabled = false; addView(words) }
     private val no = button("No", 0x2EFFFFFF, Color.WHITE) { actions.answer(false) }
-    private val yes = button("Yes", Color.WHITE, 0xFF0A0B10.toInt()) { actions.answer(true) }
+    private val yes = button("Yes", Skin.VOLT, Skin.INK) { actions.answer(true) }
     private val choices = row(no, yes).apply { visibility = View.GONE }
     private val input = EditText(context).apply {
         hint = "Type to Bodi"; setTextColor(Color.WHITE); setHintTextColor(0x80FFFFFF.toInt()); textSize = 17f; background = pill(0x1FFFFFFF); setPadding(dp(16), dp(12), dp(16), dp(12))
@@ -199,7 +198,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     }
 
     private fun label(size: Float, color: Int, medium: Boolean = false) = TextView(context).apply {
-        textSize = size; setTextColor(color); typeface = Typeface.create(if (medium) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+        textSize = size; setTextColor(color); typeface = context.resources.getFont(if (medium) R.font.words_strong else R.font.words)
     }
     private fun pill(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 100 * d }
     private fun button(t: String, bg: Int, fg: Int, click: () -> Unit) = label(16f, fg, medium = true).apply {

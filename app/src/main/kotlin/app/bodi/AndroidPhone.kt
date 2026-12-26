@@ -50,7 +50,13 @@ class AndroidPhone(
     /** Called for every accessibility event; must stay trivial. */
     fun onChange() { changes.incrementAndGet(); lastChange = SystemClock.uptimeMillis() }
 
-    override suspend fun screen(): ScreenSnapshot = withContext(Dispatchers.Default) {
+    override suspend fun screen(): ScreenSnapshot {
+        val s = lookAt()
+        // While a page is being swapped for another, Android can show nothing at all for a moment.
+        return if (s.nodes.isNotEmpty()) s else { delay(150); lookAt() }
+    }
+
+    private suspend fun lookAt(): ScreenSnapshot = withContext(Dispatchers.Default) {
         val windows = service.windows
         val root = windows.firstOrNull { it.isActive && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && it.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD }?.let(::rootOf)
             ?: windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.maxByOrNull { it.layer }?.let(::rootOf)
@@ -146,7 +152,7 @@ class AndroidPhone(
         val uri = Uri.parse(url)
         val intent = when (uri.scheme?.lowercase()) {
             "smsto", "sms" -> Intent(Intent.ACTION_SENDTO, uri).putExtra("sms_body", url.substringAfter("body=", "").let(Uri::decode))
-            "whatsapp" -> Intent(Intent.ACTION_VIEW, uri).setPackage("com.whatsapp")
+            "whatsapp" -> Intent(Intent.ACTION_VIEW, uri).setPackage(whatsApp(service.packageManager) ?: "com.whatsapp")
             "tel" -> Intent(Intent.ACTION_DIAL, uri)
             else -> Intent(Intent.ACTION_VIEW, uri)
         }
@@ -255,5 +261,9 @@ class AndroidPhone(
         override fun child(index: Int): RawNode? = info.getChild(index)?.let(::Live)
     }
 
-    private companion object { const val QUIET_MS = 90L }
+    companion object {
+        private const val QUIET_MS = 90L
+        /** WhatsApp, or WhatsApp Business for people who only have that. */
+        fun whatsApp(pm: PackageManager) = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pm.getLaunchIntentForPackage(it) != null }
+    }
 }
