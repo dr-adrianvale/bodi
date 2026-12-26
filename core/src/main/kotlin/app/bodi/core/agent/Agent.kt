@@ -52,7 +52,7 @@ class Agent(
     private val writer: ScreenWriter = ScreenWriter(),
     private val maxModelCalls: Int = 30,
     /** When the conversation grows past this, it restarts from a short summary. */
-    private val contextLimit: Int = 60_000,
+    private val contextLimit: Int = llm.contextLimit,
 ) {
     private val interjections = Channel<String>(Channel.UNLIMITED)
 
@@ -151,7 +151,8 @@ class Agent(
             }
             drain()?.let { repeatable = false; changes += it; results += Part.Text("The user just said: <user>$it</user>") }
             messages = messages + Message(Role.USER, results)
-            if (reply.inputTokens + reply.outputTokens > contextLimit) messages = restart()
+            // Not every service says how much it read, so it is also estimated, at about four letters a token.
+            if (maxOf(reply.inputTokens + reply.outputTokens, messages.sumOf(::letters) / 4) > contextLimit) messages = restart()
         }
         return end(Ending.FAILED, "This is taking longer than it should, so I've stopped where I am.")
     }
@@ -168,6 +169,8 @@ class Agent(
             append(show(screen))
         }),
     )
+
+    private fun letters(m: Message) = m.parts.sumOf { (it as? Part.Text)?.text?.length ?: (it as? Part.ToolResult)?.text?.length ?: 0 }
 
     private fun drain(): String? = generateSequence { interjections.tryReceive().getOrNull() }.toList().takeIf { it.isNotEmpty() }?.joinToString(". ")
 

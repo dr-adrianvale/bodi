@@ -58,6 +58,17 @@ class PhoneTest {
         Log.i(TAG, "timings: ${App.of(context).store.life.timings}")
     }
 
+    @Test fun opensAppsAtOnceAndNeedsNoKey() {
+        val service = BodiService.running!!; val phone = AndroidPhone(service) { _, b -> b() }
+        kotlinx.coroutines.runBlocking {
+            Log.i(TAG, "learning every app's name: ${timed { phone.learnApps() }} ms, opening one after that: ${timed { assertTrue(phone.openApp("settings")) }} ms")
+        }
+        waitFor("Settings") { front().contains("settings") }; shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500)
+        test.runOnMainSync { service.onPartial("open settings") }; waitFor("Settings, before the sentence ends") { front().contains("settings") }
+        ask("set a timer for 20 minutes"); waitFor("the timer") { "Timer set for 20 minutes" in card() }
+        ask("open snapchat"); waitFor("the offer") { "can't find snapchat" in card() }; photo("missing"); press("No")
+    }
+
     @Test fun theOverlayIsSeeThrough() {
         ask("open settings"); waitFor("Settings") { front().contains("settings") }; SystemClock.sleep(1500)
         ask("help"); waitFor("the card") { "read the screen" in card() }
@@ -178,9 +189,12 @@ class PhoneTest {
     private fun nodes(): List<AccessibilityNodeInfo> = ui.windows.mapNotNull { it.root }.flatMap(::under)
     private fun under(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(n) + (0 until n.childCount).mapNotNull(n::getChild).flatMap(::under)
     private fun press(words: String) {
-        var n: AccessibilityNodeInfo? = nodes().first { it.text?.toString() == words || it.contentDescription?.toString() == words }
-        while (n != null && !n.isClickable) n = n.parent
-        assertTrue("press $words", n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true)
+        // A card can show its words a moment before its buttons can be found.
+        waitFor("the button $words", 5_000) {
+            var n = nodes().firstOrNull { it.text?.toString() == words || it.contentDescription?.toString() == words }
+            while (n != null && !n.isClickable) n = n.parent
+            n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
     }
 
     private fun waitFor(what: String, ms: Long = 15_000, ready: () -> Boolean) {

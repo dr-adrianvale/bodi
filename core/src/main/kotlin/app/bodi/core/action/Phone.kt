@@ -21,6 +21,8 @@ interface Phone {
     suspend fun scroll(node: UiNode?, on: ScreenSnapshot, direction: Direction): Boolean
     suspend fun press(key: SystemKey): Boolean
     suspend fun openApp(name: String): Boolean
+    /** True if [name] can only mean one installed app. Must answer at once. */
+    fun isApp(name: String): Boolean = false
     suspend fun openUrl(url: String): Boolean
 
     /** Returns as soon as the screen has changed and gone quiet, or when [timeoutMs] is up. */

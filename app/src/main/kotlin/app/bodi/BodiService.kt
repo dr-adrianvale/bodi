@@ -4,21 +4,30 @@ import android.Manifest
 import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.RectF
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
 import android.provider.ContactsContract.CommonDataKinds.Phone as PhoneColumns
 import android.view.accessibility.AccessibilityEvent
+import androidx.core.content.ContextCompat
 import app.bodi.core.Bodi
 import app.bodi.core.Body
 import app.bodi.core.Contact
+import app.bodi.core.Device
 import app.bodi.core.assist.Note
 import app.bodi.core.assist.VoiceChoice
 import app.bodi.core.assist.Voices
@@ -31,6 +40,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Runs while Bodi is switched on. Joins the brain in `core` to the screen, the voice and the overlay. */
@@ -64,6 +74,13 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
     private fun tidyIn(ms: Long) { main.removeCallbacks(tidy); main.postDelayed(tidy, ms) }
 
+    private val appsChanged = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { scope.launch { runCatching { phone?.learnApps() } } }
+    }
+    /** Runs once the words have stood still for a moment, well before the recogniser is sure the sentence is over. */
+    private var soFar = ""
+    private val settled = Runnable { bodi?.overhear(soFar) }
+
     override fun onServiceConnected() {
         val app = App.of(this)
         val o = Overlay(this, this).also { overlay = it }
@@ -71,6 +88,9 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         voice = Voice(this, this)
         bodi = Bodi(scope, p, this, app.store, app.settings::llm, privateApps, WebLookup(), moments)
         accessibilityButtonController.registerAccessibilityButtonCallback(shortcut)
+        scope.launch { runCatching { p.learnApps() } }
+        val changed = IntentFilter().apply { addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package") }
+        ContextCompat.registerReceiver(this, appsChanged, changed, ContextCompat.RECEIVER_NOT_EXPORTED)
         running = this
     }
 
@@ -93,6 +113,8 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     override fun onDestroy() {
         running = null
+        main.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(appsChanged) }
         accessibilityButtonController.unregisterAccessibilityButtonCallback(shortcut)
         quiet(false)
         scope.cancel(); voice?.close(); overlay?.close()
@@ -122,6 +144,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         }
         ListenService.pause(true)
         voice?.listen(); mood()
+        bodi?.getReady()
     }
 
     private fun micAllowed() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -147,8 +170,12 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         else { quiet(false); ListenService.pause(false); mood(); tidyIn(TIDY) }
     }
 
-    override fun onWords(text: String) { silences = 0; overlay?.status(null); overlay?.clear(); bodi?.hear(text); main.postDelayed({ next() }, 60) }
-    override fun onPartial(text: String) { overlay?.status(text) }
+    override fun onWords(text: String) { main.removeCallbacks(settled); silences = 0; overlay?.status(null); overlay?.clear(); bodi?.hear(text); main.postDelayed({ next() }, 60) }
+    override fun onPartial(text: String) {
+        overlay?.status(text)
+        if (text == soFar) return
+        soFar = text; main.removeCallbacks(settled); main.postDelayed(settled, SETTLED)
+    }
     override fun onLevel(level: Float) { overlay?.level(level) }
     override fun onSpoken() = next()
     override fun onNothingHeard() {
@@ -167,7 +194,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun stop() { bodi?.stop(); tidyIn(1500) }
     override fun answer(yes: Boolean) { voice?.stopListening(); bodi?.answer(yes); main.postDelayed({ next() }, 60) }
     override fun typingStarted() { talking = false; voice?.stopListening(); mood() }
-    override fun typed(text: String) { overlay?.wake(); overlay?.clear(); bodi?.hear(text); tidyIn(TIDY) }
+    override fun typed(text: String) { overlay?.wake(); overlay?.status(null); overlay?.clear(); bodi?.hear(text); tidyIn(TIDY) }
 
     // ---- Body: what the brain can use ---------------------------------------------------------
 
@@ -209,6 +236,19 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     override fun schedule(reminder: Reminder) = Alarms.set(this, reminder)
     override fun researchSoon() = Work.researchSoon(this)
+    override fun device(change: Device): Boolean = runCatching {
+        when (change) {
+            is Device.Torch -> getSystemService(CameraManager::class.java).run {
+                setTorchMode(cameraIdList.first { getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }, change.on)
+            }
+            is Device.Volume -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (change.up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            is Device.Timer -> startActivity(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, change.seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            is Device.Alarm -> startActivity(
+                Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, change.hour).putExtra(AlarmClock.EXTRA_MINUTES, change.minute).putExtra(AlarmClock.EXTRA_SKIP_UI, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }.isSuccess
+    override fun battery() = getSystemService(BatteryManager::class.java).run { getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) to isCharging }
     override fun hasWhatsApp() = packageManager.getLaunchIntentForPackage("com.whatsapp") != null
 
     override fun waiting(): List<Note>? = NotesService.waiting(this) ?: null.also {
@@ -239,6 +279,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     companion object {
         private const val TIDY = 5000L
+        private const val SETTLED = 250L
         /** The live service, if Bodi is switched on. Same process only. */
         @SuppressLint("StaticFieldLeak") @Volatile var running: BodiService? = null; private set
     }

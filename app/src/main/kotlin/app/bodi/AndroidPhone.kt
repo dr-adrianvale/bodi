@@ -16,6 +16,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityWindowInfo
+import app.bodi.core.action.Apps
 import app.bodi.core.action.Direction
 import app.bodi.core.action.Phone
 import app.bodi.core.action.Picture
@@ -127,13 +128,17 @@ class AndroidPhone(
         },
     )
 
-    override suspend fun openApp(name: String): Boolean {
+    /** Reading every app's name takes a slow phone a second or more, so it happens before anyone asks. */
+    @Volatile private var apps: Apps? = null
+    suspend fun learnApps(): Apps = withContext(Dispatchers.Default) {
         val pm = service.packageManager
-        val apps = withContext(Dispatchers.Default) {
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-        }
-        val pkg = AppMatcher.find(name, apps) ?: return false
-        val intent = pm.getLaunchIntentForPackage(pkg) ?: return false
+        Apps(pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }).also { apps = it }
+    }
+
+    override fun isApp(name: String) = apps?.isCertain(name) == true
+
+    override suspend fun openApp(name: String): Boolean {
+        val intent = (apps ?: learnApps()).find(name)?.let(service.packageManager::getLaunchIntentForPackage) ?: return false
         return start(intent)
     }
 
@@ -251,25 +256,4 @@ class AndroidPhone(
     }
 
     private companion object { const val QUIET_MS = 90L }
-}
-
-/** Finds an installed app from how someone says its name. */
-object AppMatcher {
-    fun find(spoken: String, apps: List<Pair<String, String>>): String? {
-        val w = norm(spoken)
-        if (w.isEmpty()) return null
-        apps.firstOrNull { norm(it.first) == w }?.let { return it.second }
-        ALIASES[w]?.let { id -> apps.firstOrNull { it.second in id }?.let { return it.second } }
-        // Only an unambiguous partial match counts.
-        apps.filter { norm(it.first).startsWith(w) && w.length >= 3 }.distinctBy { it.second }.singleOrNull()?.let { return it.second }
-        return apps.filter { w.length >= 4 && w in norm(it.first) }.distinctBy { it.second }.singleOrNull()?.second
-    }
-
-    private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-    private val ALIASES = mapOf(
-        "tiktok" to setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill"), "browser" to setOf("com.android.chrome", "com.sec.android.app.sbrowser"),
-        "internet" to setOf("com.android.chrome", "com.sec.android.app.sbrowser"), "email" to setOf("com.google.android.gm"), "twitter" to setOf("com.twitter.android"),
-        "maps" to setOf("com.google.android.apps.maps"), "texts" to setOf("com.google.android.apps.messaging", "com.samsung.android.messaging"),
-        "messages" to setOf("com.google.android.apps.messaging", "com.samsung.android.messaging"), "pictures" to setOf("com.google.android.apps.photos", "com.sec.android.gallery3d"),
-    )
 }

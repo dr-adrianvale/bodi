@@ -6,9 +6,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request as HttpRequest
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -28,6 +31,15 @@ internal class Sse(private val client: OkHttpClient) {
                 delay(400L * attempt * attempt)
             }
         }
+    }
+
+    /** Opens the connection and leaves it open. No key is sent. */
+    fun warm(url: String) {
+        val call = runCatching { client.newCall(HttpRequest.Builder().url(url).head().build()) }.getOrNull() ?: return
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) = response.close()
+        })
     }
 
     private suspend fun once(url: String, headers: Map<String, String>, body: String, onData: (String) -> Unit) = withContext(Dispatchers.IO) {

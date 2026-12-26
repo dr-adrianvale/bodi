@@ -1,10 +1,11 @@
-package app.bodi
+package app.bodi.core
 
+import app.bodi.core.action.Apps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-class AppMatcherTest {
+class AppsTest {
     private val apps = listOf(
         "WhatsApp" to "com.whatsapp",
         "WhatsApp Business" to "com.whatsapp.w4b",
@@ -15,7 +16,7 @@ class AppMatcherTest {
         "Telegram" to "org.telegram.messenger",
     )
 
-    private fun find(spoken: String) = AppMatcher.find(spoken, apps)
+    private fun find(spoken: String) = Apps(apps).find(spoken)
 
     @Test fun `an exact name wins over a longer one`() = assertEquals("com.whatsapp", find("whatsapp"))
 
@@ -28,6 +29,15 @@ class AppMatcherTest {
     }
 
     @Test fun `one partial match is enough`() = assertEquals("org.telegram.messenger", find("tele"))
+
+    @Test fun `names that speech recognition gets wrong still open the right app`() {
+        assertEquals("com.whatsapp", Apps(apps.filterNot { "Business" in it.first }).find("what's up")); assertEquals("org.telegram.messenger", find("telegran"))
+        assertNull("too far from anything", find("instagram"))
+    }
+
+    @Test fun `only a whole, unmistakable name is certain`() {
+        assertEquals(listOf(true, true, false, false, false), listOf("tiktok", "Telegram", "whatsapp", "tele", "google").map { Apps(apps).isCertain(it) })
+    }
 
     @Test fun `two partial matches are never guessed between`() = assertNull(find("google"))
 

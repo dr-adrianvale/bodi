@@ -55,6 +55,12 @@ class Reply(
 interface Llm {
     val canSearchWeb: Boolean
 
+    /** How long a task's history may grow before it restarts from a summary. Small models are quicker and steadier with less. */
+    val contextLimit: Int get() = 60_000
+
+    /** Connects ahead of time, so the first request does not wait for it. Sends nothing about the user, and never fails. */
+    suspend fun warm() = Unit
+
     /** [onText] gets words as they are written, so speech can start before the reply is finished. */
     suspend fun ask(request: Request, onText: (String) -> Unit = {}): Reply
 }

@@ -33,6 +33,7 @@ class FakePhone(var now: ScreenSnapshot) : Phone {
     override suspend fun scroll(node: UiNode?, on: ScreenSnapshot, direction: Direction) = true.also { log += "scroll $direction" }
     override suspend fun press(key: SystemKey) = true.also { log += "press $key" }
     override suspend fun openApp(name: String): Boolean { log += "open $name"; now = (onOpen[name.lowercase()] ?: return false)(); return true }
+    override fun isApp(name: String) = name.lowercase() in onOpen
     override suspend fun openUrl(url: String): Boolean { log += "url $url"; onOpen["url"]?.let { now = it() }; return true }
     override suspend fun settle(before: ScreenSnapshot, timeoutMs: Long) = now
 }
@@ -67,6 +68,7 @@ class FakeBody : Body {
     override fun researchSoon() { research++ }
     override fun contacts(name: String) = people.filter { name.lowercase() in it.name.lowercase() }
     override fun hasWhatsApp() = whatsapp
+    val device = ArrayList<Device>(); override fun device(change: Device) = device.add(change); override fun battery() = 41 to true
     var notes: List<app.bodi.core.assist.Note>? = null; override fun waiting() = notes
     override fun pointAt(node: UiNode) { said += "point ${node.spokenLabel}" }
     override fun say(instruction: String) { said += instruction }

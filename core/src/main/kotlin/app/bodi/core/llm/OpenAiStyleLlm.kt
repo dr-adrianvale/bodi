@@ -33,6 +33,8 @@ class OpenAiStyleLlm(
     private val url = baseUrl.trimEnd('/') + "/chat/completions"
     private val sse = Sse(client)
     override val canSearchWeb = false
+    override val contextLimit = 24_000
+    override suspend fun warm() = sse.warm(url)
 
     override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
         val reader = Reader(onText)
@@ -48,7 +50,7 @@ class OpenAiStyleLlm(
         when (dialect) {
             // OpenAI accepts tools in this format only with reasoning off.
             Dialect.OPENAI -> put("reasoning_effort", if (r.tools.isNotEmpty()) "none" else "low")
-            Dialect.GEMINI -> put("reasoning_effort", if (r.tier == Tier.FAST) "low" else "medium")
+            Dialect.GEMINI -> put("reasoning_effort", if (r.tier == Tier.FAST) "minimal" else "medium")
             else -> {}
         }
         putJsonArray("messages") {

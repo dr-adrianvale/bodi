@@ -1,6 +1,7 @@
 package app.bodi.core.reflex
 
 import app.bodi.core.action.Direction
+import app.bodi.core.action.Places
 import app.bodi.core.action.SystemKey
 
 /** Something the user said, understood on the phone itself. */
@@ -17,6 +18,15 @@ sealed interface Intent {
     data object Help : Intent
     data object WhatDidIMiss : Intent
     data object HowFast : Intent
+    data object WhatTime : Intent
+    data object Battery : Intent
+    data class Torch(val on: Boolean) : Intent
+    data class Volume(val up: Boolean) : Intent
+    data class Timer(val seconds: Int) : Intent
+    data class Alarm(val whenText: String) : Intent
+    /** [where] is an app in [Places], or null if they did not say. */
+    data class Find(val what: String, val where: String?, val play: Boolean = false) : Intent
+    data class Directions(val to: String) : Intent
     data object ChangeVoice : Intent
     data class SpeakFaster(val faster: Boolean) : Intent
     data class WatchWithMe(val on: Boolean) : Intent
@@ -64,6 +74,15 @@ object Reflex {
     private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
     private val MISSED = rx("(?:what (?:did|have) i miss(?:ed)?|catch me up|(?:do i have |have i got |are there )?any (?:new )?(?:messages|notifications)|read (?:me )?(?:my |the )?(?:new )?(?:notifications|messages)|who (?:messaged|texted|wrote to) me)(?: today)?")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
+    private val TIME = rx("what(?:'?s| is) the (?:time|date)|what time is it(?: now)?|what (?:day|date) is it(?: today)?|what(?:'?s| is) today'?s date")
+    private val BATTERY = rx("(?:how much |what(?:'?s| is) (?:my|the) )?battery(?: (?:level|percentage|life|do i have(?: left)?|is left|left))?")
+    private val TORCH = rx("(?:turn |switch )?(on|off) (?:the |my )?(?:torch|flash ?light)|(?:turn |switch )?(?:the |my )?(?:torch|flash ?light) (on|off)")
+    private val VOLUME = rx("(?:turn |make )?(?:it |the volume |the sound |volume )?(up|down|louder|quieter)(?: the (?:volume|sound))?")
+    private val TIMER = rx("(?:(?:set|start) )?(?:a |an )?(?:timer for (\\d{1,3}|one|two|three|five|ten) (second|minute|hour)s?|(\\d{1,3}|one|two|three|five|ten)[ -](second|minute|hour) timer)")
+    private val ALARM = rx("(?:set |put )?(?:an |the |my )?alarm (?:for|at) (.{1,40})|wake me(?: up)? (at .{1,40})")
+    private val FIND_IN = rx("(?:search|look)(?: on| in)? (${Places.NAMES}) for (.{2,120})|(search(?: for)?|look up|find|play) (.{2,120}?) (?:on|in) (?:the )?(${Places.NAMES})")
+    private val FIND = rx("(?:search for|google|look up) (.{2,120})")
+    private val WAY = rx("(?:(?:get |give me |show me )?directions to|navigate to) (.{2,120})")
     private val PACE = rx("how (?:fast|quick) are you|what(?:'?s| is) your speed|speed (?:test|report)")
     private val VOICE = rx("(?:change|switch) (?:your |the )?voice|(?:use|try) (?:a |an )?(?:different|another|new|nicer|better) voice|next voice")
     private val FASTER = rx("(?:speak|talk|go) (?:faster|quicker)")
@@ -91,6 +110,7 @@ object Reflex {
 
     /** Two requests in one sentence need planning. */
     private val COMPOUND = Regex("\\b(?:and then|then|and (?:open|send|tell|message|search|play|find|go|tap|call|turn|set))\\b", RegexOption.IGNORE_CASE)
+    private val NUMBERS = mapOf("one" to 1, "two" to 2, "three" to 3, "five" to 5, "ten" to 10)
     private val PRONOUN = Regex("(?:him|her|them|someone|everyone|everybody|people|this person|that person|my .*(?:list|group)s?)", RegexOption.IGNORE_CASE)
 
     fun understand(spoken: String): Intent {
@@ -114,6 +134,8 @@ object Reflex {
             has(SAVED) -> return Intent.WhatDidISave
             has(WHO) -> return Intent.WhoToCheckOn
             has(MISSED) -> return Intent.WhatDidIMiss
+            has(TIME) -> return Intent.WhatTime
+            has(BATTERY) -> return Intent.Battery
             has(HELP) -> return Intent.Help
             has(PACE) -> return Intent.HowFast
             has(VOICE) -> return Intent.ChangeVoice
@@ -138,6 +160,16 @@ object Reflex {
                 },
             )
         }
+        TORCH.matchEntire(s)?.let { m -> return Intent.Torch(m.groupValues.drop(1).first { it.isNotEmpty() }.equals("on", true)) }
+        VOLUME.matchEntire(s)?.takeIf { " " in s || "er" in s }?.let { m -> return Intent.Volume(m.groupValues[1].lowercase() in setOf("up", "louder")) }
+        TIMER.matchEntire(s)?.let { m ->
+            val (n, unit) = m.groupValues.drop(1).filter { it.isNotEmpty() }
+            val each = when (unit.lowercase()) { "second" -> 1; "minute" -> 60; else -> 3600 }
+            val count = NUMBERS[n.lowercase()] ?: n.toInt()
+            // Android's own limit for a timer is a day.
+            if (count * each in 1..86_400) return Intent.Timer(count * each)
+        }
+        ALARM.matchEntire(s)?.let { m -> m.groupValues.drop(1).first { it.isNotBlank() }.trim().let { t -> if (WhenParser.looksLikeTime(t) || WhenParser.looksLikeTime("at $t")) return Intent.Alarm(if (WhenParser.looksLikeTime(t)) t else "at $t") } }
         SAVE.matchEntire(s)?.let { m -> return Intent.Save(m.groupValues.drop(1).firstOrNull { it.isNotBlank() }) }
         TOUCH.matchEntire(s)?.let { m ->
             val n = when (val c = m.groupValues[2].lowercase()) { "" -> 1; "two", "other" -> 2; "three" -> 3; "four" -> 4; else -> c.toInt() }
@@ -157,6 +189,12 @@ object Reflex {
         TEACH.matchEntire(s)?.let { return Intent.Teach(it.groupValues[1].trim()) }
         FACT_ABOUT.matchEntire(s)?.let { return Intent.FactCheck(it.groupValues[1].trim()) }
         if (COMPOUND.containsMatchIn(s)) return Intent.Task(full)
+        FIND_IN.matchEntire(s)?.let { m ->
+            val (where1, what1, verb, what2, where2) = m.destructured
+            return Intent.Find(what1.ifEmpty { what2 }.trim(), where1.ifEmpty { where2 }.lowercase(), verb.equals("play", true))
+        }
+        WAY.matchEntire(s)?.let { return Intent.Directions(it.groupValues[1].trim()) }
+        FIND.matchEntire(s)?.let { return Intent.Find(it.groupValues[1].trim(), if (s.startsWith("google", true)) "google" else null) }
         CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
         OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }
         TAP.matchEntire(s)?.let { return Intent.TapOn(it.groupValues[1].trim()) }

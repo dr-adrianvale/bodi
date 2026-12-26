@@ -35,6 +35,7 @@ class ClaudeLlm(
 ) : Llm {
     private val sse = Sse(client)
     override val canSearchWeb = true
+    override suspend fun warm() = sse.warm(baseUrl)
 
     override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
         val reader = Reader(onText)

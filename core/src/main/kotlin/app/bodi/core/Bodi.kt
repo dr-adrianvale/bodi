@@ -1,6 +1,7 @@
 package app.bodi.core
 
 import app.bodi.core.action.Phone
+import app.bodi.core.action.Places
 import app.bodi.core.action.Step
 import app.bodi.core.action.StepRunner
 import app.bodi.core.action.Target
@@ -49,6 +50,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -82,6 +85,14 @@ class Researcher(private val store: LifeStore, private val llm: () -> Llm?, priv
     }
 }
 
+/** Things the phone itself can do, without opening anything. */
+sealed interface Device {
+    data class Torch(val on: Boolean) : Device
+    data class Volume(val up: Boolean) : Device
+    data class Timer(val seconds: Int) : Device
+    data class Alarm(val hour: Int, val minute: Int) : Device
+}
+
 /** The parts of the app the brain talks through. */
 interface Body : Pointer {
     /**
@@ -101,6 +112,10 @@ interface Body : Pointer {
     fun researchSoon()
     fun contacts(name: String): List<Contact>
     fun hasWhatsApp(): Boolean
+    /** False if this phone can't. */
+    fun device(change: Device): Boolean
+    /** Percent, and whether it is charging. */
+    fun battery(): Pair<Int, Boolean>
     /** Notifications waiting now. Null if the user hasn't allowed it, in which case the way to allow it is opened. */
     fun waiting(): List<Note>?
 }
@@ -124,6 +139,7 @@ class Bodi(
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) {
+    private class Early(val name: String, val at: Long, val opened: Deferred<Boolean>)
     private class Pending(val yesNo: Boolean, val answer: CompletableDeferred<String?>)
 
     private val phone = TimedPhone(realPhone, clock)
@@ -138,7 +154,15 @@ class Bodi(
     @Volatile private var waited = false
     @Volatile private var replayed = false
 
-    val busy get() = task?.isActive == true
+    /** Fact checks and saved videos carry on beside whatever the user asks for next. */
+    private val thoughts = ArrayList<Job>()
+    /** Goes up with every request, so a slow thought can tell that the user has moved on. */
+    @Volatile private var turn = 0
+    private var early: Early? = null
+    private var warmed = 0L
+
+    private val working get() = task?.isActive == true
+    val busy get() = working || thoughts.any { it.isActive }
 
     private val human = object : Human {
         override suspend fun approve(question: String, warning: String?): Boolean =
@@ -170,9 +194,36 @@ class Bodi(
     fun stop(quietly: Boolean = false) {
         val was = busy
         task?.cancel()
+        thoughts.forEach { it.cancel() }; thoughts.clear()
         pending?.answer?.complete(null)
         body.clear(); body.status(null); body.speak("")
         if (!quietly) say(if (was) "Stopped." else "Okay.")
+    }
+
+    /** The user has started to speak, so connect to the AI service while they finish. */
+    fun getReady() {
+        val now = clock()
+        if (now - warmed < WARM_MS) return
+        warmed = now
+        scope.launch(Dispatchers.Default) { runCatching { llm()?.warm() } }
+    }
+
+    /**
+     * Words that may still be growing. An app named in full is opened without waiting for the end of the
+     * sentence, because opening it twice, or before the rest is heard, does no harm. Nothing else is.
+     */
+    fun overhear(words: String) {
+        if (working || pending != null) return
+        val name = (Reflex.understand(words) as? Intent.OpenApp)?.name ?: return
+        if (early.matches(name) || !phone.isApp(name)) return
+        early = Early(name, clock(), scope.async { runCatching { phone.openApp(name) }.getOrDefault(false) })
+    }
+
+    private fun Early?.matches(name: String) = this != null && this.name.equals(name, true) && clock() - at < 6000
+
+    private suspend fun open(name: String): Boolean {
+        val e = early.also { early = null }
+        return (e.matches(name) && e!!.opened.await()) || phone.openApp(name)
     }
 
     /** Everything the user says or types comes in here. */
@@ -191,6 +242,7 @@ class Bodi(
             return
         }
 
+        turn++
         when (intent) {
             Intent.Stop -> return stop()
             Intent.WhatAreYouDoing -> return say(if (busy) doing.ifBlank { "Working on it" } + "." else "Nothing right now. What would you like?")
@@ -205,11 +257,47 @@ class Bodi(
             Intent.WhoToCheckOn -> return say(friendSummary())
             Intent.WhatDidIMiss -> return say(body.waiting()?.let { Missed.spoken(it, privateApps) } ?: "To tell you what you missed, I need to see your notifications. Turn on Bodi in this list, then ask me again.")
             Intent.Help -> return say(HELP)
+            Intent.WhatTime -> return say(local(clock()).format(DateTimeFormatter.ofPattern("'It''s' h:mm a 'on' EEEE d MMMM.", Locale.ENGLISH)))
+            Intent.Battery -> return say(body.battery().let { (percent, charging) -> "$percent percent${if (charging) ", and charging" else ""}." })
+            is Intent.Torch -> return say(if (body.device(Device.Torch(intent.on))) "Torch ${if (intent.on) "on" else "off"}." else "This phone's torch isn't available right now.")
+            // The sound itself is the answer.
+            is Intent.Volume -> { body.device(Device.Volume(intent.up)); return }
+            is Intent.Timer -> return say(if (body.device(Device.Timer(intent.seconds))) "Timer set for ${length(intent.seconds)}." else NO_CLOCK)
+            is Intent.Alarm -> return alarm(intent.whenText)
+            is Intent.FactCheck -> return think { factCheck(intent.claim) }
+            is Intent.Save -> return think { save(intent.whenText) }
             Intent.HowFast -> return say(Speed.spoken(store.life.timings))
             else -> Unit
         }
-        if (busy) agent?.let { return it.interject(said) }
+        if (working) agent?.let { return it.interject(said) }
         start(said, intent)
+    }
+
+    /** Runs beside everything else. New requests don't stop it; "stop" does. */
+    private fun think(what: suspend () -> Unit) {
+        thoughts.removeAll { !it.isActive }
+        while (thoughts.size >= THOUGHTS) thoughts.removeAt(0).cancel()
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            try { what() } catch (e: CancellationException) { throw e } catch (e: LlmException) { say(e.spoken) } catch (_: Exception) { say("Something went wrong with that check.") } finally {
+                thoughts.remove(job)
+                if (!busy) { doing = ""; body.status(null) }
+            }
+        }
+        thoughts += job
+        job.start()
+    }
+
+    private fun alarm(whenText: String) {
+        val at = WhenParser.parse(whenText, local(clock())) ?: return say("I didn't catch the time for that alarm.")
+        // A clock app's alarm rings the next time that hour comes round, so a later day would be a false promise.
+        if (at.isAfter(local(clock()).plusDays(1))) return say("I can only set an alarm for the next day. For later, say remind me.")
+        say(if (body.device(Device.Alarm(at.hour, at.minute))) "Alarm set for ${say(at)}." else NO_CLOCK)
+    }
+
+    private fun length(seconds: Int): String {
+        fun n(count: Int, unit: String) = "$count $unit${if (count == 1) "" else "s"}"
+        return when { seconds % 3600 == 0 -> n(seconds / 3600, "hour"); seconds % 60 == 0 -> n(seconds / 60, "minute"); else -> n(seconds, "second") }
     }
 
     private fun start(said: String, intent: Intent) {
@@ -229,7 +317,7 @@ class Bodi(
                 say("Something went wrong, so I've stopped.")
             } finally {
                 // A task that was replaced must not tidy away the one that replaced it.
-                if (task === job) { agent = null; doing = ""; body.status(null) }
+                if (task === job) { agent = null; task = null; if (!busy) { doing = ""; body.status(null) } }
             }
         }
         task = job
@@ -250,15 +338,32 @@ class Bodi(
             Intent.ThatWasWrong -> say(if (routes.forgetLast()) "Sorry. I won't do it that way again. Tell me what you wanted." else "Sorry about that. Tell me what you wanted.")
             is Intent.Press -> if (!phone.press(intent.key)) say("That didn't work.")
             is Intent.Scroll -> if (!phone.scroll(null, phone.screen(), intent.direction)) say("It won't move any further.")
-            is Intent.OpenApp -> if (phone.openApp(intent.name)) say("${intent.name}.") else work(said)
+            is Intent.OpenApp -> if (open(intent.name)) say("${intent.name}.") else missing(said, intent.name)
+            is Intent.Find -> find(said, intent)
+            is Intent.Directions -> if (phone.isApp(intent.to)) handle(said, Intent.OpenApp(intent.to)) else if (!phone.openUrl(Places.directions(intent.to))) say("I couldn't open a map on this phone.")
             is Intent.TapOn -> tapOn(said, intent.words)
-            is Intent.FactCheck -> factCheck(intent.claim)
-            is Intent.Save -> save(intent.whenText)
             is Intent.Message -> message(said, intent.who, intent.text, intent.app)
             is Intent.CheckOn -> checkOn(said, intent.who)
             is Intent.Teach -> work(intent.goal, coach = true)
             else -> work(said)
         }
+    }
+
+    /** Said "open…" about something that isn't an app here. */
+    private suspend fun missing(said: String, name: String) {
+        if (llm() != null) return work(said)
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(name))), phone.screen(), said)
+        if (r.declined) return say("Okay, I've left it.")
+        if (r.stopped == null) return
+        if (!human.approve("I can't find $name on this phone. Shall I look for it in the Play Store?", null)) return say("Okay.")
+        if (!phone.openUrl(Places.search(name, "play store")!!)) say("I couldn't open the Play Store.")
+    }
+
+    private suspend fun find(said: String, i: Intent.Find) {
+        // With no place named, they may mean the app in front of them, which takes a model to work out.
+        // Pressing play on the right result does too.
+        if ((i.where == null || i.play) && llm() != null) return work(said)
+        if (!phone.openUrl(Places.search(i.what, i.where ?: "google") ?: return work(said))) say("I couldn't open that.")
     }
 
     private suspend fun tapOn(said: String, words: String) {
@@ -313,6 +418,7 @@ class Bodi(
     }
 
     private suspend fun factCheck(claim: String?) {
+        val mine = turn
         val m = moment() ?: return
         val brain = llm() ?: return say("${ScamSigns.spoken(ScamSigns.check(m.screenText + "\n" + m.heard))} To check facts online I need an AI key. $ASK_KEY")
         human.status("Checking")
@@ -322,20 +428,21 @@ class Bodi(
             // Both start together, so the real answer is already on its way during the first impression.
             val verdict = async { runCatching { checker.research(m, claim, listOfNotNull(picture), thorough = false) } }
             body.speak("First impression, before checking: ")
-            lastSaid = checker.quickTake(m, claim, picture) { body.speak(it, more = true) }
-            body.speak("", more = true)
-            human.status("Looking it up")
+            // Once they have asked for something else, only the finding is worth interrupting for.
+            lastSaid = checker.quickTake(m, claim, picture) { if (mine == turn) body.speak(it, more = true) }
+            if (mine == turn) { body.speak("", more = true); human.status("Looking it up") }
             val v = verdict.await().getOrElse { if (it is CancellationException) throw it; return@coroutineScope add("I couldn't look it up properly, so treat that as a guess.") }
-            add(spoken(v))
+            add((if (mine == turn) "" else "About what you asked me to check. ") + spoken(v))
         }
     }
 
     private suspend fun save(whenText: String?) {
+        val mine = turn
         val m = moment() ?: return
         val id = store.newId(clock())
         say(keep(id, m, whenText))
         try {
-            lookAtVideo(id)
+            lookAtVideo(id, mine)
         } finally {
             body.researchSoon()
         }
@@ -345,10 +452,11 @@ class Bodi(
      * Words burned into a video, and what it shows, never appear in the screen's text. A few pictures
      * from it give the research far more to go on. They are deleted as soon as there is a verdict.
      */
-    private suspend fun lookAtVideo(id: Long) {
+    private suspend fun lookAtVideo(id: Long, mine: Int) {
         if (llm() == null) return
         val app = phone.screen().packageName
-        fun mayShow(s: ScreenSnapshot) = s.packageName == app && !privateApps.isPrivate(s) && !Redactor.showsSecret(s)
+        // "Next" in the meantime would mean photographing somebody else's video.
+        fun mayShow(s: ScreenSnapshot) = mine == turn && s.packageName == app && !privateApps.isPrivate(s) && !Redactor.showsSecret(s)
         repeat(PICTURES) { i ->
             if (i > 0) delay(1500)
             if (!mayShow(phone.screen())) return
@@ -502,10 +610,14 @@ class Bodi(
         private val URL = Regex("https?://[^\\s\"<>]+")
         private val FILLER = setOf("the", "and", "about", "for", "take", "that", "this")
         private const val PICTURES = 3
+        /** Enough to ask about two or three videos in a row without running down the battery. */
+        private const val THOUGHTS = 3
+        private const val WARM_MS = 60_000L
+        private const val NO_CLOCK = "I couldn't find a clock app on this phone."
         /** Generous, as a slow phone starting a messaging app cold can need it. "Stop" still works. */
         private const val CHAT_OPENS_MS = 20_000L
         private const val ASK_KEY = "You can add one in Bodi's settings."
-        private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, read the screen, send messages, set reminders and check for scams."
+        private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, search in them, read the screen, send messages, set timers and reminders, and check for scams."
         private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. What did I miss. Save this. Message Ada saying I'm on my way. " +
             "Remind me to call Mum tomorrow at nine. Or, show me how to, and I'll teach you. Say stop at any time."
 
