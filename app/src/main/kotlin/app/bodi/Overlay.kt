@@ -28,7 +28,7 @@ import kotlin.math.abs
 
 /** Everything Bodi draws over other apps: the orb, the glass card and the teaching spotlight. Main thread only. */
 class Overlay(private val context: Context, private val actions: Actions) {
-    interface Actions { fun orbTapped(); fun stop(); fun answer(yes: Boolean); fun typed(text: String); fun typingStarted() }
+    interface Actions { fun locked(): Boolean; fun orbTapped(); fun stop(); fun answer(yes: Boolean); fun typed(text: String); fun typingStarted() }
 
     private val d = context.resources.displayMetrics.density
     private var size = context.displaySize()
@@ -107,7 +107,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private var orbHome: Int? = null
 
     private fun clearOfCard() {
-        if (!cardShown || typing) return
+        if (!cardShown || atTop) return
         val top = IntArray(2).also(card::getLocationOnScreen)[1]
         val highest = top - dp(64 + 8)
         val y = orbHome ?: orbWindow.place.y
@@ -135,7 +135,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     /** The conversation is over. */
     fun rest() { hide(); away = false }
 
-    fun show() { if (!cardShown && !away) { cardShown = true; cardWindow.show(); card.post(::clearOfCard) } }
+    fun show() { if (!cardShown && !away) { cardShown = true; place(typing || actions.locked()); cardWindow.show(); card.post(::clearOfCard) } }
     fun hide() { if (cardShown) { cardShown = false; showInput(false); cardWindow.hide(); orbBack() } }
 
     /** A new request starts on a clean card. */
@@ -156,9 +156,15 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private fun cardWidth() = minOf(size.x - dp(24), dp(520))
     val typing get() = input.visibility == View.VISIBLE
 
+    /** Up out of the way of a keyboard, or of the PIN pad and emergency button on a locked phone. Otherwise within thumb's reach. */
+    private fun place(top: Boolean) {
+        atTop = top
+        cardWindow.change { gravity = (if (top) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL; y = dp(if (top) 48 else 20) }
+    }
+    private var atTop = false
+
     private fun showInput(on: Boolean) {
-        // Up out of the keyboard's way while typing, back within thumb's reach after.
-        cardWindow.change { gravity = (if (on) Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL; y = dp(if (on) 48 else 20) }
+        place(on || actions.locked())
         if (on) actions.typingStarted()
         input.visibility = if (on) View.VISIBLE else View.GONE
         cardWindow.typing(on)

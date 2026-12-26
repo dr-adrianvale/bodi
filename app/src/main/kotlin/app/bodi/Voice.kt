@@ -3,8 +3,10 @@ package app.bodi
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFormat
 import android.os.Build
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -15,6 +17,7 @@ import android.os.Looper
 import app.bodi.core.assist.VoiceChoice
 import app.bodi.core.assist.VoiceInfo
 import app.bodi.core.assist.Voices
+import app.bodi.core.wake.WakeEar
 import java.util.Locale
 
 /**
@@ -101,14 +104,19 @@ class Voice(private val context: Context, private val events: Events) {
         }
     }
 
-    fun listen() {
-        if (listening) return
+    /** Whether sound already heard can be handed to the recogniser, so nothing said straight after "Hey Bodi" is lost. */
+    val takesSound get() = onDevice && Build.VERSION.SDK_INT >= 33 && !refusesSound
+    private var refusesSound = false
+
+    /** Listens to [sound] if there is some, and otherwise to the microphone. */
+    fun listen(sound: ParcelFileDescriptor? = null) {
+        if (listening) { sound?.close(); return }
         if (!canListen) return events.onProblem("This phone has no speech recognition. Hold the orb to type instead.")
         listening = true
         val mine = ++turn
         val r = recognizer ?: (if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context) else SpeechRecognizer.createSpeechRecognizer(context)).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
-            private fun end(then: () -> Unit) { if (mine == turn && listening) { listening = false; events.onLevel(0f); then() } }
+            private fun end(then: () -> Unit) { sound?.let { runCatching { it.close() } }; if (mine == turn && listening) { listening = false; events.onLevel(0f); then() } }
             override fun onResults(b: Bundle) = end { hiccups = 0; words(b)?.let(events::onWords) ?: events.onNothingHeard() }
             override fun onPartialResults(b: Bundle) { if (mine == turn) words(b)?.let(events::onPartial) }
             override fun onRmsChanged(db: Float) { if (mine == turn) events.onLevel(((db + 2) / 12).coerceIn(0f, 1f)) }
@@ -121,8 +129,11 @@ class Voice(private val context: Context, private val events: Events) {
                         reset()
                         if (onDevice) { onDevice = false; listen() } else events.onNothingHeard()
                     }
-                    // Busy, or its service restarted: usually fine a moment later.
-                    else -> { reset(); if (++hiccups <= 2) main.postDelayed({ if (mine == turn) listen() }, 300) else { hiccups = 0; events.onNothingHeard() } }
+                    // It doesn't take sound this way after all, so from now on it uses the microphone itself.
+                    else -> if (sound != null) { refusesSound = true; reset(); listen() } else {
+                        // Busy, or its service restarted: usually fine a moment later.
+                        reset(); if (++hiccups <= 2) main.postDelayed({ if (mine == turn) listen() }, 300) else { hiccups = 0; events.onNothingHeard() }
+                    }
                 }
             }
             override fun onReadyForSpeech(b: Bundle?) = Unit
@@ -133,7 +144,13 @@ class Voice(private val context: Context, private val events: Events) {
         })
         r.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                .apply {
+                    if (sound != null && Build.VERSION.SDK_INT >= 33) {
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, sound); putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, WakeEar.RATE); putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                    }
+                },
         )
     }
 

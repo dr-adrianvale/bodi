@@ -12,6 +12,7 @@ import app.bodi.core.life.LifeStore
 import app.bodi.core.llm.Llm
 import app.bodi.core.llm.Provider
 import java.io.File
+import java.nio.ByteBuffer
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -37,7 +38,7 @@ class App : Application() {
     }
 }
 
-/** Preferences. The AI key is encrypted with a key that never leaves this phone's secure hardware. */
+/** Preferences. The AI key and the voice print are encrypted with a key that never leaves this phone's secure hardware. */
 class Settings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -48,22 +49,33 @@ class Settings(context: Context) {
     var fastModel by text("fastModel")
     var deepModel by text("deepModel")
     var voice by text("voice")
+    var heyBodi by flag("heyBodi")
+    var heyWhenScreenOff by flag("heyWhenScreenOff")
+    var voiceOnly by flag("voiceOnly")
+
+    /** Numbers describing the owner's voice, or null. Kept as safely as the AI key. */
+    var voicePrint: FloatArray?
+        get() = open("print")?.let { b -> ByteBuffer.wrap(b).asFloatBuffer().let { f -> FloatArray(f.remaining()).also(f::get) } }
+        set(v) = seal("print", v?.let { f -> ByteBuffer.allocate(f.size * 4).also { it.asFloatBuffer().put(f) }.array() })
     var speechRate: Float
         get() = prefs.getFloat("rate", 1.05f)
         set(v) = prefs.edit { putFloat("rate", v.coerceIn(0.5f, 3f)) }
 
     var apiKey: String
-        get() = runCatching {
-            val (iv, data) = prefs.getString("key", null)!!.split(':').map { Base64.decode(it, Base64.NO_WRAP) }
-            Cipher.getInstance(AES).run { init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, iv)); String(doFinal(data)) }
-        }.getOrDefault("")
-        set(v) {
-            cached = null
-            if (v.isBlank()) return prefs.edit { remove("key") }
-            val c = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, secret()) }
-            val sealed = c.doFinal(v.trim().toByteArray())
-            prefs.edit { putString("key", listOf(c.iv, sealed).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }) }
-        }
+        get() = open("key")?.let(::String).orEmpty()
+        set(v) { cached = null; seal("key", v.trim().ifEmpty { null }?.toByteArray()) }
+
+    private fun open(name: String): ByteArray? = runCatching {
+        val (iv, data) = prefs.getString(name, null)!!.split(':').map { Base64.decode(it, Base64.NO_WRAP) }
+        Cipher.getInstance(AES).run { init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, iv)); doFinal(data) }
+    }.getOrNull()
+
+    private fun seal(name: String, value: ByteArray?) {
+        if (value == null) return prefs.edit { remove(name) }
+        val c = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, secret()) }
+        val sealed = c.doFinal(value)
+        prefs.edit { putString(name, listOf(c.iv, sealed).joinToString(":") { Base64.encodeToString(it, Base64.NO_WRAP) }) }
+    }
 
     val ready get() = if (provider != Provider.OTHER) prefs.contains("key") else baseUrl.isNotBlank() && fastModel.isNotBlank()
 
@@ -84,6 +96,11 @@ class Settings(context: Context) {
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
             generateKey()
         }
+    }
+
+    private fun flag(name: String) = object : kotlin.properties.ReadWriteProperty<Any?, Boolean> {
+        override fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = prefs.getBoolean(name, false)
+        override fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) = prefs.edit { putBoolean(name, value) }
     }
 
     private fun text(name: String) = object : kotlin.properties.ReadWriteProperty<Any?, String> {

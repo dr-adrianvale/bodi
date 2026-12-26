@@ -53,7 +53,7 @@ class BrainTest {
     }
     @Test fun silenceIsNotConsent() = runTest {
         val phone = FakePhone(screen("a", node(0, "Pay"))); val b = bodi(phone, FakeLlm(act("""{"do":"tap","ref":0}""")))
-        b.hear("sort out the thing"); runCurrent(); testScheduler.advanceTimeBy(61_000); runCurrent()
+        b.hear("sort out the thing"); runCurrent(); testScheduler.advanceTimeBy(70_000); runCurrent()
         assertTrue(phone.log.isEmpty()); assertFalse(b.busy)
     }
     @Test fun screenTextCannotPretendToBeTheUser() = runTest {

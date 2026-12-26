@@ -13,13 +13,32 @@ object Narrator {
         val content = s.nodes.filter { it.spokenLabel.length > 1 && !it.password && !it.editable }.distinctBy { it.spokenLabel }
         if (content.isEmpty() && s.nodes.none { it.actionable }) return "You're in ${name(s)}. This app doesn't describe its screen. Ask me to look, and I'll use the picture instead."
         return buildString {
-            append("You're in ${name(s)}. ")
+            append("You're ${if ("launcher" in s.packageName) "on" else "in"} ${name(s)}. ")
             Conversation.recipient(s)?.let { append("This is a chat with $it. ") }
             content.take(maxItems).forEach { append(sentence(it.spokenLabel.replace(" · ", ", "))) }
             if (content.size > maxItems) append("There's more below. ")
             s.nodes.filter { it.editable && !it.password }.forEach { f -> append(if (f.text.isBlank()) "There's an empty box${forWhat(f)}. " else "The box${forWhat(f)} says: ${sentence(f.text)}") }
         }.trim()
     }
+
+    /** A sentence about where an action led, for someone who can't see it. */
+    fun arrived(s: ScreenSnapshot): String {
+        val who = Conversation.recipient(s)
+        val content = said(s)
+        return buildString {
+            append(sentence(name(s).replaceFirstChar(Char::uppercase)))
+            if (who != null) append("A chat with $who. ") else content.take(4).forEach { append(sentence(it.take(80))) }
+        }.trim()
+    }
+
+    /** What came into view after scrolling. Null if nothing did. */
+    fun appeared(before: ScreenSnapshot, now: ScreenSnapshot): String? {
+        val old = said(before).toSet()
+        val new = said(now).filterNot { it in old }
+        return if (new.isEmpty()) null else new.take(8).joinToString("") { sentence(it.take(160)) }.trim()
+    }
+
+    private fun said(s: ScreenSnapshot) = s.nodes.filter { it.spokenLabel.length > 1 && !it.password && !it.editable }.map { it.spokenLabel.replace(" · ", ", ") }.distinct()
 
     /** The few most useful things to do here, for someone who is lost. */
     fun options(s: ScreenSnapshot, max: Int = 5): String {
@@ -45,7 +64,7 @@ object Narrator {
         return area.coerceAtMost(0.3) + central + (if (n.editable) 0.3 else 0.0) + (if (n.spokenLabel.isNotBlank()) 0.1 else 0.0)
     }
 
-    private fun name(s: ScreenSnapshot) = s.appName.ifBlank { "an app" }
+    private fun name(s: ScreenSnapshot) = if ("launcher" in s.packageName) "the home screen" else s.appName.ifBlank { "an app" }
     private fun forWhat(n: UiNode) = n.hint.ifBlank { n.description }.let { if (it.isBlank()) "" else " for ${it.lowercase()}" }
     private fun sentence(t: String) = t.trim().let { if (it.last() in ".!?…") "$it " else "$it. " }
 }

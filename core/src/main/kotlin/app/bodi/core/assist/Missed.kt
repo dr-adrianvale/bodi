@@ -4,7 +4,7 @@ import app.bodi.core.safety.PrivateApps
 import app.bodi.core.safety.Redactor
 
 /** A notification waiting on the phone. */
-data class Note(val app: String, val packageName: String, val title: String, val text: String, val at: Long, val fromPerson: Boolean)
+data class Note(val app: String, val packageName: String, val title: String, val text: String, val at: Long, val fromPerson: Boolean, val key: String = "", /** The app lets it be answered from outside. */ val canReply: Boolean = false)
 
 /** Sums up waiting notifications aloud. Nothing here leaves the phone. */
 object Missed {
@@ -19,6 +19,15 @@ object Missed {
         val told = groups.take(MOST).joinToString(" ") { g -> tell(g, privateApps.isPrivate(g[0].packageName)) }
         val rest = groups.drop(MOST).sumOf { it.size }
         return "$told${if (rest > 0) " And $rest more." else ""}"
+    }
+
+    /** Messages from people, newest first, one entry for each chat. Private apps are left out. */
+    fun messages(notes: List<Note>, privateApps: PrivateApps): List<Note> =
+        notes.filter { it.fromPerson && it.text.isNotBlank() && !privateApps.isPrivate(it.packageName) }.sortedByDescending { it.at }.distinctBy { it.packageName to it.title }
+
+    fun message(n: Note): String {
+        val words = Redactor.redact(n.text).let { if (Redactor.mentionsCode(n.title)) Redactor.redactLoneCode(it) else it }.trim().take(500)
+        return "${n.title}, on ${n.app}: $words" + if (words.lastOrNull()?.let { it in ".!?…" } == true) "" else "."
     }
 
     private fun tell(g: List<Note>, private: Boolean): String {

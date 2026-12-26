@@ -2,6 +2,7 @@ package app.bodi
 
 import android.Manifest
 import android.app.AlarmManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -53,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -86,6 +88,7 @@ import app.bodi.core.life.Memory
 import app.bodi.core.life.Saved
 import app.bodi.core.life.Speed
 import app.bodi.core.llm.Provider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF0A0B10)
@@ -106,6 +109,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume(); refresh++
+        // Android lets the microphone be kept only from here, for example after a restart.
+        BodiService.running?.heySettingsChanged()
         BodiService.running?.makeRoom()
         // Exact timing may just have been allowed, or taken away, which cancels alarms.
         App.of(this).store.life.reminders.forEach { Alarms.set(this, it) }
@@ -239,12 +244,41 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Bodi was asked to call someone and isn't allowed to yet. */
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getBooleanExtra(CALLS, false)) ask.launch(CALL_PERMISSIONS) }
+
+    @Composable
+    private fun HeyBodi(app: App) = Glass {
+        val s = app.settings; val service = BodiService.running
+        var hey by remember(refresh) { mutableStateOf(s.heyBodi) }
+        var dark by remember(refresh) { mutableStateOf(s.heyWhenScreenOff) }
+        // Learning a voice ends while this page is open, with no other sign of it.
+        LaunchedEffect(refresh) { while (true) { delay(1000); if (hey != s.heyBodi) refresh++ } }
+        Heading("“Hey Bodi”")
+        Text("Bodi answers when you call it, and only to your voice. Your voice is turned into numbers that stay on this phone. No sound is kept.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+        Toggle("Answer to “Hey Bodi”", if (service == null) "Turn Bodi on first" else if (!service.knowsVoice) "Learns your voice first. Say it five times" else "", hey, service != null) { on -> service?.heyBodi(on); if (service?.knowsVoice == true) hey = on }
+        Toggle("Also with the screen off", "Uses more battery", dark, service != null) { on -> dark = on; s.heyWhenScreenOff = on; service?.heySettingsChanged() }
+        if (service?.knowsVoice == true) {
+            Choice("Learn my voice again", "Asks for your fingerprint, face or PIN first", { service.learnVoice() })
+            Choice("Forget my voice", "Also turns “Hey Bodi” off", { service.askToForgetVoice() })
+        }
+    }
+
     private fun LazyListScope.settings(app: App, life: Life, brain: () -> Unit, voices: () -> Unit) {
         item {
             Glass {
                 Choice("Bodi's brain", if (app.settings.ready) "${app.settings.provider.title}, key saved on this phone" else "Not connected yet", brain)
                 Choice("Bodi's voice", if (BodiService.running != null) "Pick the one you like" else "Turn Bodi on first", voices, enabled = BodiService.running != null)
+                Choice("Phone calls", if (has(Manifest.permission.CALL_PHONE)) "Say “call Mum”, “answer” or “hang up”" else "Let Bodi call, answer and hang up for you", { ask.launch(CALL_PERMISSIONS) }, enabled = !has(Manifest.permission.CALL_PHONE))
                 Choice("Accessibility", "Turn Bodi on or off", { startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            }
+        }
+        item { HeyBodi(app) }
+        item {
+            Glass {
+                Heading("Without looking")
+                var on by remember(refresh) { mutableStateOf(app.settings.voiceOnly) }
+                Toggle("Voice only", "Bodi says everything that happens, so you never need to see the screen", on, true) { yes -> on = yes; BodiService.running?.let { it.voiceOnly = yes } ?: run { app.settings.voiceOnly = yes }; refresh++ }
             }
         }
         val paces = Speed.summary(life.timings)
@@ -399,7 +433,10 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private companion object {
+    companion object {
+        private const val CALLS = "calls"
+        private val CALL_PERMISSIONS = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
+        fun askForCalls(c: Context) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(CALLS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val TRY = listOf("“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Message Ada saying I'm on my way.”", "“Check on Mum every week.”", "“Read the screen.”", "“Remember my mum is Abena.”", "“Show me how to send a photo.”")
     }
 }
@@ -435,3 +472,12 @@ private fun Todo(title: String, detail: String, done: Boolean, act: () -> Unit) 
 private fun Choice(title: String, detail: String, act: () -> Unit, enabled: Boolean = true) = Column(
     Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = enabled, role = Role.Button, onClick = act).padding(vertical = 8.dp),
 ) { Text(title, color = if (enabled) Color.White else Faint, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
+
+@Composable
+private fun Toggle(title: String, detail: String, on: Boolean, enabled: Boolean, change: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = change).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(title, color = if (enabled) Color.White else Faint, fontSize = 17.sp); if (detail.isNotEmpty()) Text(detail, color = Soft, fontSize = 15.sp) }
+    Switch(on, null, enabled = enabled)
+}
+

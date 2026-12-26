@@ -24,6 +24,20 @@ sealed interface Intent {
     data object ForgetEverything : Intent
     /** A question whose answer they may have told Bodi before. */
     data class Recall(val question: String) : Intent
+    data object ReadMessages : Intent
+    /** To [who], or to the newest message. */
+    data class Reply(val who: String?, val text: String) : Intent
+    data class Call(val who: String) : Intent
+    data object AnswerCall : Intent
+    data object HangUp : Intent
+    /** Moves through the screen one thing at a time. [bare] is a plain "next", which may also mean the next video. */
+    data class Move(val steps: Int, val bare: Boolean) : Intent
+    data object PressThat : Intent
+    data object Spell : Intent
+    data class TypeOut(val text: String) : Intent
+    data class VoiceOnly(val on: Boolean) : Intent
+    data class HeyBodi(val on: Boolean) : Intent
+    data object LearnMyVoice : Intent
     data object WhatTime : Intent
     data object Battery : Intent
     data class Torch(val on: Boolean) : Intent
@@ -64,7 +78,7 @@ enum class MessageApp { WHATSAPP, SMS }
 object Reflex {
     private fun rx(p: String) = Regex("^(?:$p)$", RegexOption.IGNORE_CASE)
 
-    private val POLITE = Regex("^(?:(?:hey|hi|ok|okay|hello)[ ,]+bod(?:i|y|ie)|bod(?:i|y|ie)|please|(?:can|could|would|will) you(?: please)?|i want you to|i need you to)[ ,]+", RegexOption.IGNORE_CASE)
+    private val POLITE = Regex("^(?:(?:hey|hi|ok|okay|hello)[ ,]+bod(?:i|y|ie|hi)|bod(?:i|y|ie|hi)|please|(?:can|could|would|will) you(?: please)?|i want you to|i need you to)[ ,]+", RegexOption.IGNORE_CASE)
     private val TRAILING = Regex("[ ,]+(?:please|for me|thanks|thank you|bodi)$", RegexOption.IGNORE_CASE)
     private const val WHEN = "(?:in|at|on|by|tomorrow|tonight|today|next|this|later|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b.*"
     private const val THIS = "(?:this|that|it|this one|(?:this|that) (?:video|post|page|clip|reel|tiktok|article|story|one))"
@@ -78,7 +92,21 @@ object Reflex {
     private val SCAM = rx("(?:is (?:this|that|it) (?:a )?(?:scam|fraud|phishing|safe|spam)|(?:check|look) (?:if|whether) (?:this|it) is a scam|can i trust (?:this|them|him|her|it)|scam check)")
     private val SAVED = rx("(?:what (?:did|have) i saved?|(?:show|read|open|list)(?: me)? (?:my )?(?:saved|bookmarks|saves|saved (?:videos|things|items|posts)))")
     private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
-    private val MISSED = rx("(?:what (?:did|have) i miss(?:ed)?|catch me up|(?:do i have |have i got |are there )?any (?:new )?(?:messages|notifications)|read (?:me )?(?:my |the )?(?:new )?(?:notifications|messages)|who (?:messaged|texted|wrote to) me)(?: today)?")
+    private val MISSED = rx("(?:what (?:did|have) i miss(?:ed)?|catch me up|(?:do i have |have i got |are there )?any (?:new )?(?:messages|notifications)|read (?:me )?(?:my |the )?(?:new )?notifications|who (?:messaged|texted|wrote to) me)(?: today)?")
+    private const val NAME = "hey,? bod(?:i|y|ie|hi)"
+    private val HEY = rx("(?:turn|switch) (on|off) $NAME|(?:turn|switch) $NAME (on|off)|(start|stop) listening for $NAME")
+    private val LEARN = rx("(?:learn|record|re-?record|reset|recognise|recognize)(?: again)? my voice(?: again)?")
+    private val VOICE_ONLY = rx("(?:turn |switch )?(on|off) voice[ -]only(?: mode)?|(?:turn |switch )?voice[ -]only(?: mode)? (on|off)|(start|use|stop)(?: using)? voice[ -]only(?: mode)?")
+    private val CANT_SEE = rx("i(?:'?m| am) blind|i can(?:'?t|not) see(?: (?:the|my) screen)?")
+    private val MESSAGES = rx("(?:read|check)(?: me)?(?: my| the)?(?: new| unread| latest)? (?:messages|texts|whatsapps?)")
+    private val REPLY = rx("(?:reply|respond|answer)(?: to (.{1,40}?))?(?:,? (?:saying|to say|with|that says|and say)|:) (.{1,1000})")
+    private val CALL = rx("(?:call|phone|ring|dial)(?: up)? (?!me\\b|an? |it\\b|this\\b|that\\b)(.{1,40}?)(?: on the phone)?")
+    private val ANSWER = rx("(?:answer|pick up)(?: (?:it|the (?:phone|call)))?|accept the call")
+    private val HANG_UP = rx("hang up(?: the (?:phone|call))?|end (?:the |this )?call|(?:decline|reject|ignore) (?:the |this )?call")
+    private val MOVE = rx("(?:the )?(next|previous|first)(?: (?:thing|item|button|line))|(next|previous)|what(?:'?s| is) (next|first)|go to the (top)")
+    private val THAT = rx("(?:press|tap|click|select|choose|open|activate) (?:it|that|this)(?: one)?")
+    private val SPELL = rx("spell (?:it|that|this)(?: out)?|letter by letter")
+    private val TYPE = rx("(?:type|dictate)(?: in| out)? (.{1,1000})")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
     private val REMEMBER = rx("(?:please )?(?:remember|don'?t forget|keep in mind|make a note)(?: that)? (?!to |when |what |how |who |where |if |$THIS$)(.{3,300})|(my name is .{2,60})")
     private val MEMORY = rx("what (?:do|have) you (?:know|remember|learn(?:ed|t))(?: about me)?|what(?:'?s| is) in your memory|(?:show|read)(?: me)? (?:your|my) memory")
@@ -104,7 +132,7 @@ object Reflex {
     private val HOME = rx("(?:(?:go|take me) (?:to (?:the )?)?)?home(?: ?screen)?")
     private val RECENTS = rx("(?:show |open )?(?:my )?recent(?:s| apps)|switch apps?")
     private val NOTIFICATIONS = rx("(?:show |open |check )?(?:my )?notifications")
-    private val SCROLL = rx("(?:scroll|swipe|go|move)(?: the (?:page|screen))? (up|down|left|right)(?: (?:a (?:bit|little)|more|again))?|(next|skip|previous|last) (?:video|one|reel|clip|post)|(scroll|keep scrolling|scroll more|next|skip)")
+    private val SCROLL = rx("(?:scroll|swipe|go|move)(?: the (?:page|screen))? (up|down|left|right)(?: (?:a (?:bit|little)|more|again))?|(next|skip|previous|last) (?:video|one|reel|clip|post)|(scroll|keep scrolling|scroll more|skip)")
     private val OPEN = rx("(?:open|launch|start|go to)(?: up)?(?: the| my)? ([\\p{L}\\p{N}][\\p{L}\\p{N} &+.'-]{0,30}?)(?: app)?")
     private val TAP = rx("(?:tap|press|click|push|hit|select)(?: on)?(?: the)? (.{1,60}?)(?: button)?")
     private val FACT = rx("(?:is (?:this|that|it|he|she|what (?:he|she|they)(?:'?s| is|'?re| are) saying) (?:actually |really )?(?:true|real|legit|legitimate|right|correct|accurate)|(?:fact[ -]?check|verify|check)(?: (?:$THIS|if (?:this|that|it)(?:'?s| is) (?:true|real|legit)))?|(?:does|do|did|will) (?:this|that|it) (?:actually |really )?(?:work|happen)|for real|really)")
@@ -131,6 +159,10 @@ object Reflex {
         while (true) { val t = POLITE.replaceFirst(s, ""); if (t == s || t.isEmpty()) break; s = t }
         // A message keeps its own ending: "tell Ada thank you" is about the thank you.
         MESSAGE.matchEntire(s)?.let { m -> message(m)?.let { return it } }
+        HEY.matchEntire(s)?.let { m -> return Intent.HeyBodi(m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() in setOf("on", "start")) }
+        // What is dictated keeps every word, "please" included.
+        REPLY.matchEntire(s)?.let { m -> return Intent.Reply(m.groupValues[1].trim().ifEmpty { null }, m.groupValues[2].trim()) }
+        TYPE.matchEntire(s)?.let { return Intent.TypeOut(it.groupValues[1].trim()) }
         s = TRAILING.replace(s, "").ifEmpty { s }
 
         fun has(r: Regex) = r.matches(s)
@@ -145,6 +177,13 @@ object Reflex {
             has(SAVED) -> return Intent.WhatDidISave
             has(WHO) -> return Intent.WhoToCheckOn
             has(MISSED) -> return Intent.WhatDidIMiss
+            has(MESSAGES) -> return Intent.ReadMessages
+            has(ANSWER) -> return Intent.AnswerCall
+            has(HANG_UP) -> return Intent.HangUp
+            has(LEARN) -> return Intent.LearnMyVoice
+            has(CANT_SEE) -> return Intent.VoiceOnly(true)
+            has(THAT) -> return Intent.PressThat
+            has(SPELL) -> return Intent.Spell
             has(MEMORY) -> return Intent.WhatDoYouRemember
             has(FORGET_ALL) -> return Intent.ForgetEverything
             has(TIME) -> return Intent.WhatTime
@@ -161,6 +200,11 @@ object Reflex {
             has(RECENTS) -> return Intent.Press(SystemKey.RECENTS)
             has(NOTIFICATIONS) -> return Intent.Press(SystemKey.NOTIFICATIONS)
             has(FACT) -> return Intent.FactCheck(null)
+        }
+        VOICE_ONLY.matchEntire(s)?.let { m -> return Intent.VoiceOnly(m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() !in setOf("off", "stop")) }
+        MOVE.matchEntire(s)?.let { m ->
+            val way = m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase()
+            return Intent.Move(when (way) { "next" -> 1; "previous" -> -1; else -> 0 }, bare = m.groupValues[2].isNotEmpty())
         }
         SCROLL.matchEntire(s)?.let { m ->
             val way = m.groupValues[1].lowercase()
@@ -211,6 +255,7 @@ object Reflex {
         WAY.matchEntire(s)?.let { return Intent.Directions(it.groupValues[1].trim()) }
         FIND.matchEntire(s)?.let { return Intent.Find(it.groupValues[1].trim(), if (s.startsWith("google", true)) "google" else null) }
         CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
+        CALL.matchEntire(s)?.takeIf { !PRONOUN.matches(it.groupValues[1]) }?.let { return Intent.Call(it.groupValues[1].trim()) }
         OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }
         TAP.matchEntire(s)?.let { return Intent.TapOn(it.groupValues[1].trim()) }
         if (RECALL.matches(s)) return Intent.Recall(full)

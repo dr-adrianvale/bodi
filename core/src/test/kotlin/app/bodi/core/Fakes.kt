@@ -70,6 +70,11 @@ class FakeBody : Body {
     override fun hasWhatsApp() = whatsapp
     val device = ArrayList<Device>(); override fun device(change: Device) = device.add(change); override fun battery() = 41 to true
     var notes: List<app.bodi.core.assist.Note>? = null; override fun waiting() = notes
+    val replies = ArrayList<String>(); val calls = ArrayList<String>(); var ringing = false; var isLocked = false; var hey: Boolean? = null; var learning = 0
+    override fun reply(to: app.bodi.core.assist.Note, text: String) = (notes.orEmpty().any { it.key == to.key }).also { if (it) replies += "${to.title}: $text" }
+    override fun call(number: String) = calls.add(number)
+    override fun answerCall() = ringing; override fun hangUp() = ringing; override fun locked() = isLocked
+    override var voiceOnly = false; override fun heyBodi(on: Boolean) { hey = on }; override fun learnVoice() { learning++ }
     override fun pointAt(node: UiNode) { said += "point ${node.spokenLabel}" }
     override fun say(instruction: String) { said += instruction }
     override fun clear() {}

@@ -111,6 +111,9 @@ class OrbView(context: Context) : View(context) {
         set(v) { if (field != v) { field = v; stateDescription(v); invalidate() } }
     var level = 0f
 
+    // Its window never takes the keyboard, so the grey square Android draws for focus would mean nothing.
+    init { defaultFocusHighlightEnabled = false }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = resources.displayMetrics.density * 1.5f }
     private val slop = ViewConfiguration.get(context).scaledTouchSlop

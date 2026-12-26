@@ -81,10 +81,76 @@ class PhoneTest {
         waitFor("it to be gone") { App.of(context).store.life.facts.isEmpty() && "My mum is Abena Mensah" !in appText() }
     }
 
+    /** The voices are synthetic. The microphone itself can't be tested on an emulator. */
+    @Test fun heyBodiAnswersOneVoiceOnly() {
+        val models = WakeListener.models(context)
+        fun hear(file: String): FloatArray? {
+            val wav = test.context.assets.open(file).readBytes().drop(44).toByteArray()
+            val sound = java.nio.ByteBuffer.wrap(wav).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().let { b -> FloatArray(b.remaining()) { b.get() / 32768f } } + FloatArray(16_000)
+            val ear = app.bodi.core.wake.WakeEar(models); var said: FloatArray? = null
+            val ms = timed { for (i in 0..sound.size - 1600 step 1600) ear.hear(sound.copyOfRange(i, i + 1600))?.let { said = it } }
+            ear.rest(); Log.i(TAG, "$file: ${sound.size / 16} ms of sound took $ms ms, heard ${said != null}")
+            return said?.let { v -> var p = FloatArray(0); Log.i(TAG, "whose voice: ${timed { p = models.print(v) }} ms"); p }
+        }
+        assertEquals("hey buddy", null, hear("buddy.wav"))
+        val service = BodiService.running!!; val owner = List(6) { hear("owner$it.wav")!! }; val stranger = hear("stranger.wav")!!
+        try {
+            ask("learn my voice"); waitFor("the lesson") { "Five times" in card() }
+            for (v in owner.take(5)) { waitFor("quiet", 40_000) { quiet() }; test.runOnMainSync { service.calledBy(v) } }
+            waitFor("the end of it") { "only you" in card() }; photo("hey"); assertTrue(service.knowsVoice && App.of(context).settings.heyBodi)
+            waitFor("quiet", 40_000) { quiet() }; test.runOnMainSync { service.answered = 0; service.calledBy(stranger) }; assertEquals("a stranger", 0, service.answered)
+            test.runOnMainSync { service.calledBy(owner[5]) }; assertEquals("the owner", 1, service.answered)
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Set up" in appText() || "Just say" in appText() }
+            press("Settings"); waitFor("the switch") { "Forget my voice" in appText() }; SystemClock.sleep(600); photo("heysettings")
+        } finally { test.runOnMainSync { service.forgetVoice() }; waitFor("the conversation to end", 60_000) { quiet() } }
+        assertTrue(!service.knowsVoice && App.of(context).settings.voicePrint == null)
+    }
+
+    @Test fun thePhoneWorksWithoutLooking() {
+        ask("I'm blind"); waitFor("the welcome") { "Voice only is on" in card() }
+        try {
+            ask("open settings"); waitFor("where it led") { front().contains("settings") && card().startsWith("Settings.") }; photo("voiceonly")
+            ask("next item"); waitFor("the first thing") { card().isNotBlank() && "Settings." != card() }; val first = card()
+            ask("next item"); waitFor("the second thing") { card().isNotBlank() && card() != first }; Log.i(TAG, "first: $first, then: ${card()}")
+            repeat(3) { val was = card(); ask("next"); waitFor("the next thing") { card().isNotBlank() && card() != was } }
+            val place = card(); ask("press that"); waitFor("where that led") { card().isNotBlank() && card() != place }; Log.i(TAG, "pressed $place, then: ${card()}")
+        } finally { ask("turn off voice only"); waitFor("the end of it") { "say less" in card() } }
+    }
+
+    @Test fun answersAMessageAfterAYes() {
+        shell("cmd notification allow_listener app.bodi/app.bodi.NotesService")
+        try {
+            waitFor("the message", 30_000) { if ("Are you home" !in card()) { ask("read my messages"); SystemClock.sleep(1500) }; "Are you home" in card() }; photo("message")
+            assertTrue(card(), "Reply" in card())
+            ask("reply"); waitFor("the question") { "What should I say" in card() }
+            ask("nearly there"); waitFor("the check") { "Send “nearly there”" in card() }
+            ask("yes"); waitFor("it to go") { "Sent to" in card() }; ask("stop")
+        } finally { shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService") }
+    }
+
+    @Test fun aLockedPhoneKeepsItsSecrets() {
+        try {
+            shell("locksettings set-pin 1234"); shell("input keyevent KEYCODE_SLEEP"); SystemClock.sleep(1500); shell("input keyevent KEYCODE_WAKEUP")
+            waitFor("the lock") { BodiService.running!!.locked() }
+            ask("what do you remember about me"); waitFor("a refusal") { "Unlock your phone first" in card() }; SystemClock.sleep(500); photo("locked")
+            assertTrue("the card must not cover the keypad", overlays().maxBy { it.first.width() }.first.bottom < context.displaySize().y / 2)
+            ask("what time is it"); waitFor("the time") { "It's" in card() }
+        } finally { 
+            waitFor("the phone to unlock", 60_000) {
+                if (BodiService.running!!.locked()) { shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard"); SystemClock.sleep(1500); shell("input text 1234"); shell("input keyevent KEYCODE_ENTER"); SystemClock.sleep(1500) }
+                !BodiService.running!!.locked()
+            }
+            shell("locksettings clear --old 1234")
+            shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1000)
+        }
+    }
+
     @Test fun theOverlayIsSeeThrough() {
         ask("open settings"); waitFor("Settings") { front().contains("settings") }; SystemClock.sleep(1500)
         ask("help"); waitFor("the card") { "read the screen" in card() }
         photo("card")
+        // A key press makes Android mark what has focus.
+        shell("input keyevent KEYCODE_SHIFT_LEFT"); SystemClock.sleep(300)
         val orb = overlays().minBy { it.first.width() }.first
         val shot = ui.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
         // The corner of the orb's window is outside the round orb, so it must show the app and not a grey box.
@@ -185,6 +251,7 @@ class PhoneTest {
 
     private fun turn(quarter: Int) { shell("settings put system accelerometer_rotation 0"); shell("settings put system user_rotation $quarter") }
 
+    private fun quiet(): Boolean { var q = false; test.runOnMainSync { q = BodiService.running!!.quiet }; return q }
     private fun ask(words: String) = test.runOnMainSync { BodiService.running!!.typed(words) }
     private fun front() = ui.windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }?.root?.packageName?.toString() ?: ui.rootInActiveWindow?.packageName?.toString().orEmpty()
     private fun appText() = ui.windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.joinToString("\n") { textOf(it.root) }

@@ -1,5 +1,6 @@
 package app.bodi.core
 
+import app.bodi.core.action.Direction
 import app.bodi.core.action.Phone
 import app.bodi.core.action.Places
 import app.bodi.core.action.Step
@@ -12,6 +13,7 @@ import app.bodi.core.agent.Human
 import app.bodi.core.agent.Pointer
 import app.bodi.core.agent.Reminders
 import app.bodi.core.agent.Routes
+import app.bodi.core.assist.Finger
 import app.bodi.core.assist.Missed
 import app.bodi.core.assist.Narrator
 import app.bodi.core.assist.Note
@@ -121,6 +123,19 @@ interface Body : Pointer {
     fun battery(): Pair<Int, Boolean>
     /** Notifications waiting now. Null if the user hasn't allowed it, in which case the way to allow it is opened. */
     fun waiting(): List<Note>?
+    /** Answers a message from its notification. False if it has gone or changed. */
+    fun reply(to: Note, text: String): Boolean
+    /** False if the user hasn't allowed it, in which case the way to allow it is opened. */
+    fun call(number: String): Boolean
+    fun answerCall(): Boolean
+    fun hangUp(): Boolean
+    /** The phone is locked, so whoever is talking may not be its owner. */
+    fun locked(): Boolean
+    /** The user can't see the screen, so everything that happens is said. */
+    var voiceOnly: Boolean
+    /** Turns the wake phrase on or off, and says so. Turning it on the first time learns the user's voice. */
+    fun heyBodi(on: Boolean)
+    fun learnVoice()
 }
 
 /**
@@ -148,6 +163,8 @@ class Bodi(
     private val phone = TimedPhone(realPhone, clock)
     private val gate = RiskGate(privateApps)
     private val writer = ScreenWriter()
+    private val finger = Finger()
+    private var fingerUsed = 0L
     private val routes = Routes(store.life.routes) { r -> store.update { it.copy(routes = r) } }
     private var task: Job? = null
     @Volatile private var agent: Agent? = null
@@ -185,7 +202,8 @@ class Bodi(
         try {
             body.showQuestion(question, yesNo)
             say(question)
-            return withTimeoutOrNull(60_000) { p.answer.await() }
+            // Time to listen to it, and then to answer.
+            return withTimeoutOrNull(60_000L + question.length * 70) { p.answer.await() }
         } finally {
             pending = null
             body.showQuestion(null)
@@ -217,7 +235,7 @@ class Bodi(
      * sentence, because opening it twice, or before the rest is heard, does no harm. Nothing else is.
      */
     fun overhear(words: String) {
-        if (working || pending != null) return
+        if (working || pending != null || body.locked()) return
         val name = (Reflex.understand(words) as? Intent.OpenApp)?.name ?: return
         if (early.matches(name) || !phone.isApp(name)) return
         early = Early(name, clock(), scope.async { runCatching { phone.openApp(name) }.getOrDefault(false) })
@@ -234,6 +252,8 @@ class Bodi(
     fun hear(words: String) {
         val said = words.trim().ifEmpty { return }
         val intent = Reflex.understand(said)
+        // The orb and "Hey Bodi" both work on a locked phone, and must not become a way round the lock.
+        if (body.locked() && !harmless(intent) && !(pending != null && isNo(said))) return say("Unlock your phone first, then ask me again.")
 
         pending?.let { p ->
             if (p.yesNo) {
@@ -259,8 +279,14 @@ class Bodi(
             is Intent.KeepInTouch -> return keepInTouch(intent)
             Intent.WhatDidISave -> return say(savedSummary())
             Intent.WhoToCheckOn -> return say(friendSummary())
-            Intent.WhatDidIMiss -> return say(body.waiting()?.let { Missed.spoken(it, privateApps) } ?: "To tell you what you missed, I need to see your notifications. Turn on Bodi in this list, then ask me again.")
-            Intent.Help -> return say(HELP)
+            Intent.WhatDidIMiss -> return say(body.waiting()?.let { Missed.spoken(it, privateApps) } ?: ALLOW_NOTES)
+            Intent.Help -> return say(if (body.voiceOnly) HELP_BY_VOICE else HELP)
+            is Intent.VoiceOnly -> { body.voiceOnly = intent.on; return say(if (intent.on) VOICE_ONLY_ON else "Okay. I'll say less about what's on screen.") }
+            is Intent.HeyBodi -> return body.heyBodi(intent.on)
+            Intent.LearnMyVoice -> return body.learnVoice()
+            // The call itself is the answer.
+            Intent.AnswerCall -> { if (!body.answerCall()) say("I couldn't answer. Is it still ringing?"); return }
+            Intent.HangUp -> { say(if (body.hangUp()) "Call ended." else "There's no call to end."); return }
             Intent.WhatTime -> return say(local(clock()).format(DateTimeFormatter.ofPattern("'It''s' h:mm a 'on' EEEE d MMMM.", Locale.ENGLISH)))
             Intent.Battery -> return say(body.battery().let { (percent, charging) -> "$percent percent${if (charging) ", and charging" else ""}." })
             is Intent.Torch -> return say(if (body.device(Device.Torch(intent.on))) "Torch ${if (intent.on) "on" else "off"}." else "This phone's torch isn't available right now.")
@@ -315,8 +341,9 @@ class Bodi(
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 phone.firstMove = null; waited = false; replayed = false
-                handle(said, intent)
-                if (intent !is Intent.Press && intent !is Intent.Scroll) log(said, before)
+                val company = if (body.voiceOnly) launch { keepCompany() } else null
+                try { handle(said, intent) } finally { company?.cancel() }
+                if (intent !is Intent.Press && intent !is Intent.Scroll && intent !is Intent.Move && intent !is Intent.TypeOut) log(said, before)
                 time(asked, if (intent !is Intent.Task) How.REFLEX else if (replayed) How.LEARNED else How.NEW)
             } catch (e: CancellationException) {
                 throw e
@@ -352,9 +379,16 @@ class Bodi(
             Intent.WhatCanIDo -> say(Narrator.options(phone.screen()))
             Intent.ScamCheck -> scamCheck()
             Intent.ThatWasWrong -> say(if (routes.forgetLast()) "Sorry. I won't do it that way again. Tell me what you wanted." else "Sorry about that. Tell me what you wanted.")
-            is Intent.Press -> if (!phone.press(intent.key)) say("That didn't work.")
-            is Intent.Scroll -> if (!phone.scroll(null, phone.screen(), intent.direction)) say("It won't move any further.")
-            is Intent.OpenApp -> if (open(intent.name)) say("${intent.name}.") else missing(said, intent.name)
+            is Intent.Press -> { val before = phone.screen(); if (!phone.press(intent.key)) say("That didn't work.") else arrived(before) }
+            is Intent.Scroll -> scroll(intent.direction)
+            is Intent.OpenApp -> { val before = phone.screen(); if (!open(intent.name)) missing(said, intent.name) else if (body.voiceOnly) arrived(before, intent.name) else say("${intent.name}.") }
+            is Intent.Move -> move(intent)
+            Intent.PressThat -> pressThat(said)
+            Intent.Spell -> say(Finger.spell(finger.on(phone.screen())?.takeUnless { it.password }?.spokenLabel ?: lastSaid))
+            is Intent.TypeOut -> typeOut(said, intent.text)
+            is Intent.Call -> call(intent.who)
+            Intent.ReadMessages -> readMessages()
+            is Intent.Reply -> reply(intent)
             is Intent.Find -> find(said, intent)
             is Intent.Recall -> Memory.find(store.life.facts, intent.question).singleOrNull()?.let { say("${Memory.toYou(it.text).replaceFirstChar(Char::uppercase)}.") } ?: work(said)
             is Intent.Forget -> forget(intent.about)
@@ -364,6 +398,7 @@ class Bodi(
             is Intent.Message -> message(said, intent.who, intent.text, intent.app)
             is Intent.CheckOn -> checkOn(said, intent.who)
             is Intent.Teach -> work(intent.goal, coach = true)
+            Intent.LearnMyVoice -> if (human.approve("It's you. Shall I learn your voice again, so this happens less?", null)) body.learnVoice() else say("Okay. What can I do?")
             else -> work(said)
         }
     }
@@ -387,13 +422,139 @@ class Bodi(
     }
 
     private suspend fun tapOn(said: String, words: String) {
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(words))), phone.screen(), said)
+        val before = phone.screen()
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(words))), before, said)
         when {
             r.declined -> say("Okay, I've left it.")
             r.stopped?.contains("refused") == true -> say(r.stopped.substringAfter("refused: "))
             r.stopped != null -> work(said)
+            else -> arrived(before)
         }
     }
+
+    // ---- Without looking ---------------------------------------------------------------
+
+    private fun harmless(i: Intent) = when (i) {
+        Intent.Stop, Intent.WhatTime, Intent.Battery, Intent.Help, Intent.AnswerCall, Intent.HangUp, is Intent.SpeakFaster, is Intent.Torch, is Intent.Volume, is Intent.Timer, is Intent.Alarm, is Intent.Remind -> true
+        is Intent.HeyBodi -> !i.on
+        else -> false
+    }
+
+    /** Says where an action led, to someone who can't see it. */
+    private suspend fun arrived(before: ScreenSnapshot, app: String? = null) {
+        finger.reset()
+        if (!body.voiceOnly) return
+        // An app takes a moment to appear, and until then the old screen is still there to be read.
+        if (app != null && !before.appName.contains(app, true)) withTimeoutOrNull(APP_OPENS_MS) { while (phone.screen().packageName == before.packageName) delay(100) }
+        say(Narrator.arrived(phone.settle(before)))
+    }
+
+    /** A long silence is worrying when there is no screen to look at. */
+    private suspend fun keepCompany() {
+        while (true) {
+            val before = answers to streamed.length
+            delay(COMPANY_MS)
+            if (pending == null && before == answers to streamed.length) body.speak("Still working on it.")
+        }
+    }
+
+    private suspend fun scroll(way: Direction) {
+        val before = phone.screen()
+        if (!phone.scroll(null, before, way)) return say("It won't move any further.")
+        if (body.voiceOnly) { finger.reset(); say(Narrator.appeared(before, phone.settle(before)) ?: "Nothing new came up.") }
+    }
+
+    private suspend fun move(i: Intent.Move) {
+        // A plain "next" means the next video, unless they are moving through a screen.
+        if (i.bare && !body.voiceOnly && clock() - fingerUsed > FINGER_MS) return scroll(if (i.steps > 0) Direction.DOWN else Direction.UP)
+        fingerUsed = clock()
+        val s = phone.screen()
+        if (i.steps == 0) finger.reset()
+        finger.move(s, i.steps)?.let { return say(Finger.describe(it)) }
+        if (Finger.things(s).isEmpty()) return say(Narrator.read(s))
+        // Past the last thing, so bring up more of the list and go on from the first one not said yet.
+        if (phone.scroll(null, s, if (i.steps > 0) Direction.DOWN else Direction.UP)) {
+            val now = phone.settle(s)
+            val old = Finger.things(s).mapTo(HashSet()) { it.spokenLabel }
+            val new = Finger.things(now).filter { it.spokenLabel.isNotEmpty() && it.spokenLabel !in old }
+            (if (i.steps > 0) new.firstOrNull() else new.lastOrNull())?.let { finger.put(it, now); return say(Finger.describe(it)) }
+        }
+        say(if (i.steps > 0) "That's the end." else "That's the top.")
+    }
+
+    private suspend fun pressThat(said: String) {
+        val s = phone.screen()
+        val n = finger.on(s) ?: return say("Say next to move through the screen, then press that.")
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Ref(n.ref))), s, said)
+        when {
+            r.declined -> say("Okay, I've left it.")
+            r.stopped != null -> say(if ("refused" in r.stopped) r.stopped.substringAfter("refused: ") else "I couldn't press that.")
+            body.voiceOnly -> arrived(s)
+            else -> say("Done.")
+        }
+    }
+
+    private suspend fun typeOut(said: String, text: String) {
+        val r = StepRunner(phone, gate, human).run(listOf(Step.Type(null, text)), phone.screen(), said)
+        say(when { r.stopped == null -> "It now says: $text"; "refused" in r.stopped -> r.stopped.substringAfter("refused: "); else -> "I can't tell which box to type in. Press the one you want first." })
+    }
+
+    private suspend fun call(who: String) {
+        val contact = choose(who) ?: return
+        if (!human.approve("Call ${contact.name}?", null)) return say("Okay, I won't call.")
+        if (!body.call(contact.number)) return say("To call for you, I need your permission. Choose Allow on this screen, then ask me again.")
+        human.status("Calling ${contact.name}")
+        touched(contact.name, who)
+    }
+
+    private suspend fun readMessages() {
+        val waiting = body.waiting() ?: return say(ALLOW_NOTES)
+        val all = Missed.messages(waiting, privateApps)
+        if (all.isEmpty()) return say("No new messages.")
+        var lead = if (all.size == 1) "One message. " else "Messages from ${all.size} chats. "
+        for ((i, n) in all.withIndex()) {
+            val last = i == all.lastIndex
+            val choices = listOfNotNull("reply".takeIf { n.canReply }, "next".takeIf { !last }, "or stop").joinToString(", ").replaceFirstChar(Char::uppercase)
+            var said = human.ask("$lead${Missed.message(n)} $choices?")
+            while (said != null && Reflex.understand(said) == Intent.Repeat) said = human.ask("${Missed.message(n)} $choices?")
+            lead = ""
+            if (said == null || Reflex.understand(said) == Intent.Stop || isNo(said)) return say("Okay.")
+            val ready = (Reflex.understand(said) as? Intent.Reply)?.text
+            if (ready == null && !WANTS_REPLY.containsMatchIn(said)) continue
+            if (!n.canReply) { lead = "That one can't be answered from here. Say open ${n.app} for it. "; continue }
+            val text = ready ?: human.ask("What should I say?")?.takeUnless { Reflex.understand(it) == Intent.Stop } ?: return say("Okay, nothing sent.")
+            lead = "${send(n, text)} "
+        }
+        say("${lead}That's all of them.")
+    }
+
+    private suspend fun reply(i: Intent.Reply) {
+        val all = Missed.messages(body.waiting() ?: return say(ALLOW_NOTES), privateApps)
+        val name = i.who?.let { Memory.person(store.life.facts, it) ?: it }
+        val found = if (name == null) all.take(1) else all.filter { it.title.contains(name, true) }
+        when (found.size) {
+            // With nothing waiting, a named person can still be written to.
+            0 -> if (name != null) message("message $name", name, i.text, null) else say("There's no message to answer.")
+            1 -> if (found[0].canReply) say(send(found[0], i.text)) else say("${found[0].app} doesn't let me answer from here. Say open ${found[0].app}.")
+            else -> say("There are messages from ${found.joinToString(" and ") { "${it.title} on ${it.app}" }}. Say the full name.")
+        }
+    }
+
+    /** Sends only after a yes, and only if the same person's message is still there. */
+    private suspend fun send(to: Note, text: String): String {
+        if (!human.approve("Send “$text” to ${to.title}?", null)) return "Okay, not sent."
+        if (!body.reply(to, text)) return "I couldn't send it, because that message has changed or gone."
+        touched(to.title, to.title)
+        return "Sent to ${to.title}."
+    }
+
+    private fun touched(name: String, also: String) {
+        val now = clock()
+        store.update { l -> l.copy(friends = l.friends.map { if (it.name.equals(name, true) || it.name.equals(also, true)) it.copy(lastContact = now) else it }) }
+    }
+
+    /** They proved it was them with a fingerprint or face after their voice was refused. */
+    fun offerToLearnVoice() { if (!working) start("learn my voice", Intent.LearnMyVoice) }
 
     private suspend fun work(request: String, coach: Boolean = false, context: String = "") {
         human.status("Thinking")
@@ -526,8 +687,7 @@ class Bodi(
             r.declined -> say("Okay, not sent. It's still in the box if you want to change it.")
             r.stopped != null -> say("It's written and ready, but I couldn't press send. You can press it.")
             else -> {
-                val now = clock()
-                store.update { l -> l.copy(friends = l.friends.map { if (it.name.equals(contact.name, true) || it.name.equals(who, true)) it.copy(lastContact = now) else it }) }
+                touched(contact.name, who)
                 say("Sent to ${contact.name}.")
             }
         }
@@ -678,6 +838,14 @@ class Bodi(
         private val THIS_PERSON = Regex("(?:this|that) person|him|her|them", RegexOption.IGNORE_CASE)
         private val URL = Regex("https?://[^\\s\"<>]+")
         private val FILLER = setOf("the", "and", "about", "for", "take", "that", "this")
+        private val WANTS_REPLY = Regex("\\b(?:reply|respond|answer|yes)\\b", RegexOption.IGNORE_CASE)
+        private const val ALLOW_NOTES = "To read those, I need to see your notifications. Turn on Bodi in this list, then ask me again."
+        private const val APP_OPENS_MS = 5_000L
+        private const val FINGER_MS = 60_000L
+        private const val COMPANY_MS = 7_000L
+        private const val VOICE_ONLY_ON = "Voice only is on. I'll tell you everything that happens. Say read the screen to hear it all, next to go through it one thing at a time, and press that to choose. Say help any time."
+        private const val HELP_BY_VOICE = "You can say: read the screen. Next, previous, press that, spell that. Type, and then your words. Scroll down. Go back. " +
+            "Open WhatsApp. Read my messages. Call Mum. Answer, or hang up. What did I miss. What time is it. Is this a scam. Say stop at any time."
         private const val PICTURES = 3
         private const val HISTORY = 100
         private const val NO_SECRETS = "I don't keep passwords, codes or card numbers. A password manager is the safe place for those."
