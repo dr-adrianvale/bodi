@@ -62,6 +62,14 @@ class RegressionTest {
         assertNotNull((tap(send, screen("mail", send, title, subject, body)) as Verdict.Ask).warning)
     }
 
+    @Test fun `the name is found inside a pressable header, as real messaging apps have it`() {
+        val send = node(0, desc = "Send SMS"); val box = node(1, "hi", edit = true)
+        fun to(vararg top: UiNode) = Conversation.recipient(screen("chat", *top, send, box))
+        assertEquals("Zainab", to(node(2, desc = "Navigate up", type = "ImageButton", y = 40), node(3, desc = "Zainab", type = "RelativeLayout", id = "x:id/conversation_title_container", y = 40)))
+        assertEquals("Ada Obi", to(node(2, desc = "Navigate up", type = "LinearLayout", y = 40), node(3, desc = "Ada Obi · online", type = "LinearLayout", y = 40)))
+        assertNull(to(node(2, desc = "Make a call", type = "Button", y = 40)))
+    }
+
     @Test fun `a change far into a long message is noticed`() {
         val send = node(0, desc = "Send"); fun v(end: String) = tap(send, screen("chat", send, node(1, "a".repeat(600) + end + "b".repeat(80), edit = true)))
         assertNotEquals(v("yes"), v("no"))
