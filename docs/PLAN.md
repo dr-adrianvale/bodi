@@ -2,9 +2,17 @@
 
 ## Three stages
 
-**Stage 1: works on one phone (this version).** Voice, screen reading, tasks with confirmation, WhatsApp and SMS, fact-checks, saved videos with research, reminders, check-ins, scam check, teaching mode.
+**Stage 1: works on one phone (done).** Voice, screen reading, tasks with confirmation, WhatsApp and SMS, fact-checks, saved videos with research, reminders, check-ins, scam check, teaching mode.
 
-**Stage 2: proven with real people.** Tune on real phones and real TikTok. Measure speed against the targets below. Test with blind users alongside TalkBack. Add languages, starting with those the testers speak. Watch saved videos themselves, not only their captions and links.
+**Stage 2: proven (this version, part done).**
+
+- [x] Every change tested on a real Android system, versions 11 and 14, in an emulator
+- [x] Speed measured on the phone itself, and shown to the user
+- [x] Saved videos looked at, not only their captions: three pictures, about a second and a half apart
+- [x] One download to install
+- [ ] Tuned on real phones and real TikTok
+- [ ] Tested with blind users alongside TalkBack
+- [ ] Languages. The model is told to answer in the user's language, but quick requests and Bodi's own phrases are English only
 
 **Stage 3: a product.** Accessibility-tool review and Play listing, a hosted option so nobody needs an AI key, a caregiver mode, and app partnerships through Android's AppFunctions.
 
@@ -21,6 +29,18 @@ Every trip to a model costs hundreds of milliseconds or more, so the design is a
 | Cached prompts, warm connection | Every remaining trip | – |
 
 **Targets, not results.** Reflex to action under 100 ms. New task: first action under 1.5 s. OpenAI reports about two minutes per task on a desktop benchmark; there is no shared benchmark for phones, so "faster than Skydive" is a goal until it is measured side by side on a real device.
+
+### Measured so far
+
+Quick requests on GitHub's emulators, which are slower than most phones. Time is from the end of the request; the range over two runs each on Android 11 and 14, 26 December 2026.
+
+| Request | Bodi acts after | Result on screen after |
+|---|---|---|
+| "Open settings" | 1 to 48 ms | 1.8 to 5.0 s, mostly the app starting |
+| "Tap connected devices" | 164 to 332 ms (Android 14 only) | – |
+| "Read the screen" | – | 0.3 to 1.2 s |
+
+A reminder set for one minute later arrived 13 to 32 ms late. Opening an app beats the 100 ms target; finding and tapping a button does not yet, there. New tasks, which need a model, have not been measured.
 
 ## Safety rules, enforced in code
 

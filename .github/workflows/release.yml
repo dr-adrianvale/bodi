@@ -1,0 +1,29 @@
+name: Release
+
+# Pushing a tag such as v0.2.0 puts an installable app on the Releases page.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build
+        run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv app/build/outputs/apk/debug/app-debug.apk "Bodi-${GITHUB_REF_NAME#v}.apk"
+          gh release create "$GITHUB_REF_NAME" "Bodi-${GITHUB_REF_NAME#v}.apk" --prerelease --title "Bodi ${GITHUB_REF_NAME#v}" --notes-file docs/RELEASE.md

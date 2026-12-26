@@ -13,7 +13,7 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | Say | What happens |
 |---|---|
 | "Is this true?" | A first impression at once, then an answer with sources |
-| "Save this video" | Bookmarked with a reminder, and researched while you get on with your day |
+| "Save this video" | Bookmarked with a reminder. Bodi looks at the video and its caption, and researches it while you get on with your day |
 | "Is this a scam?" | Checked on the phone, offline |
 | "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
@@ -22,7 +22,9 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Show me how to send a photo" | Points at each button and waits while *you* press it |
 | Anything else | Works it out, and listens to you while it does |
 
-> **Status: stage 1 of 3, early.** The logic is covered by automated tests. The Android side still needs time on real phones. See the [plan](docs/PLAN.md).
+<img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab, and reading the Settings screen aloud" width="100%">
+
+> **Status: stage 2 of 3, early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. It still needs time on real phones, with real people. See the [plan](docs/PLAN.md).
 
 ## Fast, because it avoids asking
 
@@ -32,6 +34,8 @@ Most phone agents send a screenshot to a model for every tap. Bodi tries not to 
 2. **Muscle memory.** A task that worked once is replayed the next time, even with a different name or search.
 3. **Several steps per reply.** For something new, the model plans ahead and each step is checked against the live screen.
 4. **Text, not pictures.** The screen is sent as a short description.
+
+Ask "how fast are you?" and Bodi answers with timings from your own phone. [Measured so far](docs/PLAN.md#measured-so-far).
 
 ## Safe by construction
 
@@ -44,7 +48,7 @@ Most phone agents send a screenshot to a model for every tap. Bodi tries not to 
 
 ## Try it
 
-1. Download `bodi-debug-apk` from the latest [build](https://github.com/dr-adrianvale/bodi/actions/workflows/build.yml), unzip it and install it.
+1. On your phone, open the [latest release](https://github.com/dr-adrianvale/bodi/releases), download the `.apk` and open it. Android will ask you to allow installs from your browser.
 2. Open Bodi and follow the checklist. If Android greys out the accessibility switch, go to **Settings → Apps → Bodi → ⋮ → Allow restricted settings**.
 3. Allow **Alarms and reminders** when Bodi asks, so reminders arrive on the minute.
 4. Add a [Claude](https://platform.claude.com) key, or any OpenAI-style service. Reading, messages, reminders and scam checks work without one.
@@ -75,4 +79,4 @@ app/    Android. Screen access, voice, glass overlay, reminders.
 
 ## Privacy
 
-There is no Bodi server. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
