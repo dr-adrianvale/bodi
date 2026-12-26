@@ -22,6 +22,12 @@ dependencyResolutionManagement {
             }
         }
         mavenCentral()
+        // sherpa-onnx, which finds "Hey Bodi" and tells voices apart, is published only on GitHub.
+        ivy("https://github.com/k2-fsa/sherpa-onnx/releases/download") {
+            patternLayout { artifact("v[revision]/[module]-[revision].[ext]"); artifact("[revision]/[module].[ext]") }
+            metadataSources { artifact() }
+            content { includeGroup("k2-fsa") }
+        }
     }
 }
 rootProject.name = "bodi"
