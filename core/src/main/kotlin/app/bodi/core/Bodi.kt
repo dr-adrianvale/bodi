@@ -13,6 +13,7 @@ import app.bodi.core.agent.Human
 import app.bodi.core.agent.Pointer
 import app.bodi.core.agent.Reminders
 import app.bodi.core.agent.Routes
+import app.bodi.core.agent.Unfinished
 import app.bodi.core.assist.Finger
 import app.bodi.core.assist.Missed
 import app.bodi.core.assist.Narrator
@@ -186,8 +187,10 @@ class Bodi(
     val busy get() = working || thoughts.any { it.isActive }
 
     private val human = object : Human {
+        override var answered = true
+        override val locked get() = body.locked()
         override suspend fun approve(question: String, warning: String?): Boolean =
-            isYes(wait(listOfNotNull(warning, question).joinToString(" "), yesNo = true).orEmpty())
+            isYes(wait(listOfNotNull(warning, question).joinToString(" "), yesNo = true).also { answered = it != null }.orEmpty())
         override suspend fun ask(question: String) = wait(question, yesNo = false)
         override fun hear(textChunk: String) { streamed.append(textChunk); body.speak(textChunk, more = true) }
         override fun status(text: String) { doing = text; body.status(text) }
@@ -205,21 +208,25 @@ class Bodi(
             // Time to listen to it, and then to answer.
             return withTimeoutOrNull(60_000L + question.length * 70) { p.answer.await() }
         } finally {
-            pending = null
-            body.showQuestion(null)
+            // A question that was stopped must not tidy away the one that came after it.
+            if (pending === p) { pending = null; body.showQuestion(null) }
         }
     }
 
     /** The Yes and No buttons. */
-    fun answer(yes: Boolean) { pending?.takeIf { it.yesNo }?.answer?.complete(if (yes) "yes" else "no") }
+    fun answer(yes: Boolean) {
+        // The phone may have been locked, and picked up by someone else, since the question was asked.
+        if (yes && body.locked()) return body.speak("Unlock your phone first.")
+        pending?.takeIf { it.yesNo }?.answer?.complete(if (yes) "yes" else "no")
+    }
 
     fun stop(quietly: Boolean = false) {
         val was = busy
         task?.cancel()
         thoughts.forEach { it.cancel() }; thoughts.clear()
-        pending?.answer?.complete(null)
+        pending?.let { it.answer.complete(null); pending = null; body.showQuestion(null) }
         body.clear(); body.status(null); body.speak("")
-        if (!quietly) say(if (was) "Stopped." else "Okay.")
+        if (!quietly) say(if (!was) "Okay." else if (kept() != null) "Stopped. Say carry on if you want me to finish it." else "Stopped.")
     }
 
     /** The user has started to speak, so connect to the AI service while they finish. */
@@ -258,6 +265,9 @@ class Bodi(
         pending?.let { p ->
             if (p.yesNo) {
                 // Only a clear yes is a yes. Anything unclear is asked again; silence means no.
+                // "No, make it shorter" is a no, and also what to do instead. Anything it leads to is asked about again.
+                val instead = NO_BUT.matchEntire(said)?.groupValues?.get(1)
+                if (instead != null) agent?.interject(instead)
                 when { isYes(said) -> p.answer.complete("yes"); isNo(said) || intent == Intent.Stop -> p.answer.complete("no"); else -> say("Please say yes or no.") }
                 return
             }
@@ -268,6 +278,7 @@ class Bodi(
 
         turn++
         when (intent) {
+            Intent.CarryOn -> if (working) return say("Still on it.")
             Intent.Stop -> return stop()
             Intent.WhatAreYouDoing -> return say(if (busy) doing.ifBlank { "Working on it" } + "." else "Nothing right now. What would you like?")
             Intent.Repeat -> return say(lastSaid.ifBlank { "I haven't said anything yet." })
@@ -399,6 +410,7 @@ class Bodi(
             is Intent.CheckOn -> checkOn(said, intent.who)
             is Intent.Teach -> work(intent.goal, coach = true)
             Intent.LearnMyVoice -> if (human.approve("It's you. Shall I learn your voice again, so this happens less?", null)) body.learnVoice() else say("Okay. What can I do?")
+            Intent.CarryOn -> unfinished()?.let { work(it.request, earlier = it) } ?: if (llm() == null) say("There's nothing left to finish.") else work(said)
             else -> work(said)
         }
     }
@@ -406,7 +418,7 @@ class Bodi(
     /** Said "open…" about something that isn't an app here. */
     private suspend fun missing(said: String, name: String) {
         if (llm() != null) return work(said)
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(name))), phone.screen(), said)
+        val r = StepRunner(phone, gate, approver = human).run(listOf(Step.Tap(Target.Words(name))), phone.screen(), said)
         if (r.declined) return say("Okay, I've left it.")
         if (r.stopped == null) return
         if (!human.approve("I can't find $name on this phone. Shall I look for it in the Play Store?", null)) return say("Okay.")
@@ -423,7 +435,7 @@ class Bodi(
 
     private suspend fun tapOn(said: String, words: String) {
         val before = phone.screen()
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Words(words))), before, said)
+        val r = StepRunner(phone, gate, approver = human).run(listOf(Step.Tap(Target.Words(words))), before, said)
         when {
             r.declined -> say("Okay, I've left it.")
             r.stopped?.contains("refused") == true -> say(r.stopped.substringAfter("refused: "))
@@ -451,10 +463,14 @@ class Bodi(
 
     /** A long silence is worrying when there is no screen to look at. */
     private suspend fun keepCompany() {
+        var pause = COMPANY_MS
         while (true) {
             val before = answers to streamed.length
-            delay(COMPANY_MS)
-            if (pending == null && before == answers to streamed.length) body.speak("Still working on it.")
+            delay(pause)
+            val quiet = pending == null && before == answers to streamed.length
+            if (quiet) body.speak(if (doing.startsWith("Waiting")) "$doing." else "Still working on it.")
+            // Through a long download, once a minute is company enough.
+            pause = if (quiet) (pause * 2).coerceAtMost(60_000) else COMPANY_MS
         }
     }
 
@@ -485,7 +501,7 @@ class Bodi(
     private suspend fun pressThat(said: String) {
         val s = phone.screen()
         val n = finger.on(s) ?: return say("Say next to move through the screen, then press that.")
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(Target.Ref(n.ref))), s, said)
+        val r = StepRunner(phone, gate, approver = human).run(listOf(Step.Tap(Target.Ref(n.ref))), s, said)
         when {
             r.declined -> say("Okay, I've left it.")
             r.stopped != null -> say(if ("refused" in r.stopped) r.stopped.substringAfter("refused: ") else "I couldn't press that.")
@@ -495,7 +511,7 @@ class Bodi(
     }
 
     private suspend fun typeOut(said: String, text: String) {
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Type(null, text)), phone.screen(), said)
+        val r = StepRunner(phone, gate, approver = human).run(listOf(Step.Type(null, text)), phone.screen(), said)
         say(when { r.stopped == null -> "It now says: $text"; "refused" in r.stopped -> r.stopped.substringAfter("refused: "); else -> "I can't tell which box to type in. Press the one you want first." })
     }
 
@@ -556,9 +572,9 @@ class Bodi(
     /** They proved it was them with a fingerprint or face after their voice was refused. */
     fun offerToLearnVoice() { if (!working) start("learn my voice", Intent.LearnMyVoice) }
 
-    private suspend fun work(request: String, coach: Boolean = false, context: String = "") {
+    private suspend fun work(request: String, coach: Boolean = false, context: String = "", earlier: Unfinished? = null) {
         human.status("Thinking")
-        val done = if (coach) emptyList() else routes.match(request)?.let { (route, values) ->
+        val done = if (coach || earlier != null) emptyList() else routes.match(request)?.let { (route, values) ->
             val replay = routes.replay(route, values, request, phone, gate, human)
             if (replay.declined) return say("Okay, I've left it.")
             if (replay.finished) { replayed = true; return say("Done.") }
@@ -567,15 +583,34 @@ class Bodi(
 
         val brain = llm() ?: return say(NO_KEY)
         val hands = if (coach) CoachPhone(phone, body) else phone
-        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer, notebook = ::offer)
+        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer, notebook = ::offer, keep = { if (!coach) keep(it) })
         agent = a
+        current = earlier?.id ?: store.newId(clock())
         streamed.setLength(0)
-        val out = a.run(request, done, coach, listOf(Memory.brief(store.life.facts), context).filter { it.isNotBlank() }.joinToString("\n\n"))
+        val out = try {
+            a.run(request, done, coach, listOf(Memory.brief(store.life.facts), context).filter { it.isNotBlank() }.joinToString("\n\n"), earlier)
+        } catch (e: LlmException) {
+            return say(e.spoken + if (kept() != null) " $PLACE_KEPT" else "")
+        }
         body.speak("", more = true)
         // A finished answer was already spoken as it streamed in.
+        if (out.ending == Ending.PAUSED && kept() != null) return say("${out.spoken} $PLACE_KEPT")
+        if (kept() != null && out.ending != Ending.FAILED) store.update { it.copy(unfinished = null) }
         if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.trimEnd().endsWith(out.spoken)) { lastSaid = out.spoken; answers++ } else say(out.spoken)
-        if (!coach && done.isEmpty()) routes.learn(request, out, phone.screen().packageName)
+        if (!coach && done.isEmpty() && earlier == null) routes.learn(request, out, phone.screen().packageName)
     }
+
+    // ---- Long tasks --------------------------------------------------------------------
+
+    /** The task being worked on, which is only written down once it turns out to be a long one. */
+    private var current = 0L
+    private fun keep(u: Unfinished) { store.update { it.copy(unfinished = u.copy(id = current, at = clock())) } }
+    private fun kept() = store.life.unfinished?.takeIf { it.id == current }
+
+    /** What "carry on" would go back to. */
+    fun unfinished(): Unfinished? = store.life.unfinished?.takeIf { clock() - it.at < Unfinished.KEPT_MS }
+
+    init { if (store.life.unfinished != null && unfinished() == null) store.update { it.copy(unfinished = null) } }
 
     /** When teaching, the user presses the button themselves, and that is their yes. */
     private val coachHuman = object : Human by human { override suspend fun approve(question: String, warning: String?) = true }
@@ -682,7 +717,7 @@ class Bodi(
         withTimeoutOrNull(CHAT_OPENS_MS) { while (Conversation.draft(chat)?.trim() != text.trim()) { delay(150); chat = phone.screen() } }
         if (Conversation.draft(chat)?.trim() != text.trim()) return say("The chat didn't open the way I expected, so I haven't sent anything.")
         val button = if (whatsapp) Target.Id("com.whatsapp:id/send") else Target.Words("send")
-        val r = StepRunner(phone, gate, human).run(listOf(Step.Tap(button)), chat, "$said ${contact.name}")
+        val r = StepRunner(phone, gate, approver = human).run(listOf(Step.Tap(button)), chat, "$said ${contact.name}")
         when {
             r.declined -> say("Okay, not sent. It's still in the box if you want to change it.")
             r.stopped != null -> say("It's written and ready, but I couldn't press send. You can press it.")
@@ -775,7 +810,7 @@ class Bodi(
 
     private suspend fun forgetEverything() {
         if (!human.approve("Forget everything you've told me, and the list of what you've asked? Your saved videos and reminders stay.", null)) return say("Okay, I'll keep it.")
-        store.update { it.copy(facts = emptyList(), history = emptyList(), routes = emptyList()) }
+        store.update { it.copy(facts = emptyList(), history = emptyList(), routes = emptyList(), unfinished = null) }
         say("Done. I've forgotten it all.")
     }
 
@@ -830,8 +865,10 @@ class Bodi(
     private fun say(text: String) { lastSaid = text; answers++; body.speak(text) }
 
     companion object {
-        private val YES = Regex("^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|send(?: it)?|confirm(?:ed)?|please do|correct|absolutely|s[ií]|oui|ja|sim)(?:[ ,]+(?:please|bodi|go ahead|do it|send it|sure))*$", RegexOption.IGNORE_CASE)
+        private const val PLACE_KEPT = "I've kept my place. Say carry on when you're ready."
+        private val YES = Regex("^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|(?:send|post|press)(?: it)?|carry on|keep going|continue|confirm(?:ed)?|please do|correct|absolutely|s[ií]|oui|ja|sim)(?:[ ,]+(?:please|bodi|go ahead|do it|send it|post it|carry on|keep going|sure))*$", RegexOption.IGNORE_CASE)
         private val NO = Regex("^(?:no|nope|nah|don'?t|do not|cancel|stop|never ?mind|not now|wait|non|nein|n[aã]o)\\b.*$", RegexOption.IGNORE_CASE)
+        private val NO_BUT = Regex("^(?:no|nope|nah|wait)[ ,.]+(?!no\\b|thank|do not|don'?t|stop|cancel|leave|never|not|it\\b|way|wait|that'?s|bodi)(\\S+ .+)$", RegexOption.IGNORE_CASE)
         internal fun isYes(s: String) = YES.matches(s.trim().trimEnd('.', '!'))
         internal fun isNo(s: String) = NO.matches(s.trim())
         private val YOU_CHOOSE = Regex("\\b(?:you (?:choose|decide|pick)|anything|whatever|up to you)\\b", RegexOption.IGNORE_CASE)

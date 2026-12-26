@@ -31,4 +31,7 @@ sealed interface Step {
     @Serializable data class OpenApp(val name: String) : Step
     @Serializable data class OpenUrl(val url: String) : Step
     @Serializable data class Wait(val millis: Long) : Step
+
+    /** Waits for [words] to appear, or to go. The phone watches by itself, so a long download costs nothing. */
+    @Serializable data class WaitFor(val words: String, val gone: Boolean, val millis: Long) : Step
 }

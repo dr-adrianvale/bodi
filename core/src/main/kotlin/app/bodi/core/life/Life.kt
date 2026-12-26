@@ -2,6 +2,7 @@ package app.bodi.core.life
 
 import app.bodi.core.action.Picture
 import app.bodi.core.agent.Route
+import app.bodi.core.agent.Unfinished
 import app.bodi.core.claims.ClaimVerdict
 import app.bodi.core.claims.Moment
 import kotlinx.serialization.Serializable
@@ -46,6 +47,8 @@ data class Life(
     val facts: List<Fact> = emptyList(),
     val history: List<Event> = emptyList(),
     val keepHistory: Boolean = true,
+    /** A long task that was stopped part-way. */
+    val unfinished: Unfinished? = null,
 ) {
     fun dueFriends(now: Long) = friends.filter { now - it.lastContact >= it.everyDays * DAY }.sortedBy { it.lastContact + it.everyDays * DAY }
 
@@ -100,7 +103,7 @@ class LifeStore(private val file: File) {
 
     /** Unique even when two things are saved in the same millisecond. */
     @Synchronized
-    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id }).maxOrNull()?.plus(1) ?: 0)
+    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
 
     private fun load(): Life {
         if (!file.exists()) return Life()

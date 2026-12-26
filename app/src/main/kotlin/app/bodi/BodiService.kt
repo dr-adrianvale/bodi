@@ -192,6 +192,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private fun mood() {
         val v = voice ?: return
         arm()
+        overlay?.keepAwake(bodi?.busy == true)
         overlay?.mood(when { v.speaking -> Mood.SPEAKING; v.listening -> Mood.LISTENING; bodi?.busy == true -> Mood.WORKING; else -> Mood.IDLE })
     }
 
@@ -249,7 +250,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
 
     /** How often it has answered to its name, and whether it has finished speaking. For tests. */
     internal var answered = 0
-    internal val quiet get() = voice?.speaking != true && !talking
+    internal val quiet get() = voice?.speaking != true && !talking && bodi?.busy != true
 
     /** Someone said "Hey Bodi". */
     internal fun calledBy(who: FloatArray) {

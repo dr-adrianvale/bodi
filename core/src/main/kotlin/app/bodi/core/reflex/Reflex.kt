@@ -9,6 +9,7 @@ sealed interface Intent {
     data object Stop : Intent
     data object WhatAreYouDoing : Intent
     data object Repeat : Intent
+    data object CarryOn : Intent
     data object ThatWasWrong : Intent
     data object ReadScreen : Intent
     data object WhatCanIDo : Intent
@@ -78,7 +79,7 @@ enum class MessageApp { WHATSAPP, SMS }
 object Reflex {
     private fun rx(p: String) = Regex("^(?:$p)$", RegexOption.IGNORE_CASE)
 
-    private val POLITE = Regex("^(?:(?:hey|hi|ok|okay|hello)[ ,]+bod(?:i|y|ie|hi)|bod(?:i|y|ie|hi)|please|(?:can|could|would|will) you(?: please)?|i want you to|i need you to)[ ,]+", RegexOption.IGNORE_CASE)
+    private val POLITE = Regex("^(?:(?:hey|hi|yo|ok|okay|hello)[ ,]+bod(?:i|y|ie|hi)|bod(?:i|y|ie|hi)|please|(?:can|could|would|will) you(?: please)?|i want you to|i need you to)[ ,]+", RegexOption.IGNORE_CASE)
     private val TRAILING = Regex("[ ,]+(?:please|for me|thanks|thank you|bodi)$", RegexOption.IGNORE_CASE)
     private const val WHEN = "(?:in|at|on|by|tomorrow|tonight|today|next|this|later|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b.*"
     private const val THIS = "(?:this|that|it|this one|(?:this|that) (?:video|post|page|clip|reel|tiktok|article|story|one))"
@@ -107,6 +108,7 @@ object Reflex {
     private val THAT = rx("(?:press|tap|click|select|choose|open|activate) (?:it|that|this)(?: one)?")
     private val SPELL = rx("spell (?:it|that|this)(?: out)?|letter by letter")
     private val TYPE = rx("(?:type|dictate)(?: in| out)? (.{1,1000})")
+    private val CARRY_ON = rx("(?:carry on|continue|keep going|resume|go on)(?: (?:with )?(?:it|that|(?:the|my|that) (?:task|job)|what you were doing|(?:from )?where you (?:left off|stopped)))?|finish (?:it|that|the (?:task|job)|what you (?:were doing|started))|pick up where you left off")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
     private val REMEMBER = rx("(?:please )?(?:remember|don'?t forget|keep in mind|make a note)(?: that)? (?!to |when |what |how |who |where |if |$THIS$)(.{3,300})|(my name is .{2,60})")
     private val MEMORY = rx("what (?:do|have) you (?:know|remember|learn(?:ed|t))(?: about me)?|what(?:'?s| is) in your memory|(?:show|read)(?: me)? (?:your|my) memory")
@@ -148,7 +150,7 @@ object Reflex {
     private val TEACH = rx("(?:(?:show|teach) me how to|how (?:do|can) i|help me learn to) (.{3,200})")
 
     /** Two requests in one sentence need planning. */
-    private val COMPOUND = Regex("\\b(?:and then|then|and (?:open|send|tell|message|search|play|find|go|tap|call|turn|set))\\b", RegexOption.IGNORE_CASE)
+    private val COMPOUND = Regex("\\b(?:and then|then|and (?:open|send|tell|message|search|play|find|go|tap|call|turn|set|download|upload|copy|paste|post|share|add))\\b", RegexOption.IGNORE_CASE)
     private val NUMBERS = mapOf("one" to 1, "two" to 2, "three" to 3, "five" to 5, "ten" to 10)
     private val PRONOUN = Regex("(?:him|her|them|someone|everyone|everybody|people|this person|that person|my .*(?:list|group)s?)", RegexOption.IGNORE_CASE)
 
@@ -169,6 +171,7 @@ object Reflex {
         when {
             has(STOP) -> return Intent.Stop
             has(DOING) -> return Intent.WhatAreYouDoing
+            has(CARRY_ON) -> return Intent.CarryOn
             has(REPEAT) -> return Intent.Repeat
             has(WRONG) -> return Intent.ThatWasWrong
             has(READ) -> return Intent.ReadScreen

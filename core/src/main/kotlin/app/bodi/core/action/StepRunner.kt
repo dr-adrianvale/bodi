@@ -31,7 +31,13 @@ class BatchResult(
  * task takes. It is only safe because nothing is assumed: each element is found again on the
  * current screen, and at the first surprise the run stops and the model gets a fresh look.
  */
-class StepRunner(private val phone: Phone, private val gate: RiskGate, private val approver: Approver) {
+class StepRunner(
+    private val phone: Phone,
+    private val gate: RiskGate,
+    /** Looked at before every step. Anything but null, such as the user speaking, stops the run and says why. */
+    private val interrupted: () -> String? = { null },
+    private val approver: Approver,
+) {
 
     suspend fun run(steps: List<Step>, origin: ScreenSnapshot, userRequest: String): BatchResult {
         val done = ArrayList<DoneStep>()
@@ -40,6 +46,7 @@ class StepRunner(private val phone: Phone, private val gate: RiskGate, private v
 
         for ((i, step) in steps.withIndex()) {
             val n = i + 1
+            interrupted()?.let { return stop("step $n was not done: $it") }
             var node: UiNode? = null
             val target = targetOf(step)
             if (target != null || step is Step.Type) {
@@ -74,6 +81,16 @@ class StepRunner(private val phone: Phone, private val gate: RiskGate, private v
                 Verdict.Go -> Unit
             }
 
+            if (gated) interrupted()?.let { return stop("step $n was not done: $it") }
+
+            if (step is Step.WaitFor) {
+                val problem = waitFor(step, now)
+                now = phone.screen()
+                if (problem != null) return stop("step $n: $problem")
+                done += DoneStep(step, null, false)
+                continue
+            }
+
             val selector = node?.let { Selector.of(it, now) }
             val before = now
             if (!perform(step, node, before)) {
@@ -84,6 +101,23 @@ class StepRunner(private val phone: Phone, private val gate: RiskGate, private v
             now = if (step is Step.Wait) phone.screen() else phone.settle(before)
         }
         return BatchResult(done, now, null)
+    }
+
+    /** Null once it has happened, or else why it stopped waiting. */
+    private suspend fun waitFor(step: Step.WaitFor, from: ScreenSnapshot): String? {
+        var waited = 0L
+        var absent = 0
+        while (true) {
+            interrupted()?.let { return "stopped waiting, because $it" }
+            val s = phone.screen()
+            if (step.gone && s.packageName != from.packageName) return "stopped waiting, because another app came to the front"
+            absent = if (s.allText.contains(step.words, true)) 0 else absent + 1
+            // Progress text can blink as it changes, so one look without it proves nothing.
+            if (if (step.gone) absent >= 2 else absent == 0) return null
+            if (waited >= step.millis) return "“${step.words}” ${if (step.gone) "is still there" else "has not appeared"} after ${waited / 1000} seconds"
+            val pause = if (waited < 10_000) 300L else 1000L
+            delay(pause); waited += pause
+        }
     }
 
     private fun locate(target: Target?, origin: ScreenSnapshot, now: ScreenSnapshot): UiNode? = when (target) {
@@ -102,6 +136,7 @@ class StepRunner(private val phone: Phone, private val gate: RiskGate, private v
         is Step.Press -> phone.press(step.key)
         is Step.OpenApp -> phone.openApp(step.name)
         is Step.OpenUrl -> phone.openUrl(step.url)
+        is Step.WaitFor -> error("handled by run")
         is Step.Wait -> { delay(step.millis.coerceIn(0, 5000)); true }
     }
 

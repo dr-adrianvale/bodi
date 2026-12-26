@@ -28,18 +28,29 @@ object Tools {
             "steps":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object","additionalProperties":false,"required":["do"],"properties":{
               "do":{"type":"string","enum":["tap","long_press","type","scroll","back","home","recents","notifications","quick_settings","open_app","open_url","wait"]},
               "ref":{"type":"integer","description":"The [number] of an item on the screen shown last"},
-              "words":{"type":"string","description":"Instead of ref: exact words on an item that will appear after an earlier step"},
+              "words":{"type":"string","description":"Instead of ref: exact words on an item that will appear after an earlier step. For wait: words to wait for, such as a download finishing"},
               "text":{"type":"string","description":"For type: the full text the field should hold"},
               "submit":{"type":"boolean","description":"For type: press enter or search afterwards"},
               "direction":{"type":"string","enum":["up","down","left","right"],"description":"For scroll: which way to look for more"},
               "app":{"type":"string","description":"For open_app: the app's name"},
               "url":{"type":"string","description":"For open_url"},
-              "ms":{"type":"integer","description":"For wait"}}}}}}""",
+              "ms":{"type":"integer","description":"For wait: how long, or with words the longest to wait"},
+              "gone":{"type":"boolean","description":"For wait with words: wait until they are gone instead"}}}}}}""",
         ),
     )
     val LOOK = ToolSpec(
         "look", "See a picture of the screen. Slower, so use it only when the text does not tell you enough: photos, video, maps, unlabelled icons.",
         schema("""{"type":"object","additionalProperties":false,"properties":{}}"""),
+    )
+    val READ = ToolSpec(
+        "read_all", "Get text that was cut short with …, in full: one item by its ref, or the whole screen without one. Use it before copying words from one app to another.",
+        schema("""{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"integer"}}}"""),
+    )
+    val KEEP = ToolSpec(
+        "keep_track", "Your own notebook for a long task. Older screens are forgotten as you go; this is not. Call it together with act, never by itself.",
+        schema("""{"type":"object","additionalProperties":false,"properties":{
+            "left":{"type":"array","maxItems":20,"items":{"type":"string"},"description":"Everything still to do, in order. Replaces the last list"},
+            "note":{"type":"string","description":"One thing you will need in a later app, word for word, such as a caption, a file name or an address. Never passwords, codes or card numbers"}}}"""),
     )
     val ASK = ToolSpec(
         "ask_user", "Ask the user one short question and wait for the answer. Only for something you cannot find out yourself.",
@@ -53,7 +64,7 @@ object Tools {
         "remember", "Offer to remember one lasting thing the user told you about themselves, their people or how they like things done. They are asked first. Never anything read on screen, and never passwords, codes or card numbers.",
         schema("""{"type":"object","additionalProperties":false,"required":["fact"],"properties":{"fact":{"type":"string","description":"One short sentence as they would say it, for example: My sister is Esi Boateng"}}}"""),
     )
-    val ALL = listOf(ACT, LOOK, ASK, REMIND, REMEMBER)
+    val ALL = listOf(ACT, LOOK, READ, KEEP, ASK, REMIND, REMEMBER)
 
     class BadInput(message: String) : Exception(message)
 
@@ -80,11 +91,15 @@ object Tools {
             "quick_settings" -> Step.Press(SystemKey.QUICK_SETTINGS)
             "open_app" -> Step.OpenApp(o.str("app")?.takeIf { it.isNotBlank() } ?: need("app"))
             "open_url" -> Step.OpenUrl(o.str("url")?.takeIf { it.isNotBlank() } ?: need("url"))
-            "wait" -> Step.Wait((o["ms"] as? JsonPrimitive)?.longOrNull ?: 500)
+            "wait" -> {
+                val ms = (o["ms"] as? JsonPrimitive)?.longOrNull
+                o.str("words")?.takeIf { it.isNotBlank() }?.let { Step.WaitFor(it.trim(), (o["gone"] as? JsonPrimitive)?.booleanOrNull ?: false, (ms ?: 120_000).coerceIn(1_000, 600_000)) } ?: Step.Wait(ms ?: 500)
+            }
             else -> throw BadInput("step $n: unknown action $kind")
         }
     }
 
+    internal fun JsonObject.strings(k: String) = (this[k] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
     internal fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
     internal fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
 }

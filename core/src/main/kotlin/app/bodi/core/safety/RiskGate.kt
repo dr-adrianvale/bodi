@@ -25,7 +25,7 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
 
     fun judge(step: Step, node: UiNode?, screen: ScreenSnapshot, userRequest: String): Verdict {
         // Leaving is always allowed; being stuck on a private screen helps nobody.
-        if (step is Step.Press || step is Step.Wait || step is Step.OpenApp) return Verdict.Go
+        if (step is Step.Press || step is Step.Wait || step is Step.WaitFor || step is Step.OpenApp) return Verdict.Go
         if (step is Step.OpenUrl) return judgeUrl(step.url, userRequest)
 
         if (screen.packageName == ownPackage) return Verdict.No("I can't change my own settings. You can do that yourself.")
@@ -80,6 +80,8 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
                 else -> null
             }
             val words = draft.trim().let { if (it.length > 400) it.take(400) + "…” and more, “" + it.takeLast(60) else it }
+            // A post has no recipient to name. What matters is that strangers will see it.
+            if (POST.containsMatchIn(label)) return Verdict.Ask("Post “$words” in ${screen.appName}?", "Other people will be able to see this.", draft)
             return Verdict.Ask("Send “$words”$to?", warning, draft)
         }
         if (label.isBlank()) return Verdict.Ask("Press an unnamed button in ${screen.appName}?", "The app doesn't say what this button does.")
@@ -158,6 +160,7 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
                 "accepter|confirmer|ligar|excluir|apagar|aceitar|senden|bezahlen|kaufen|löschen|anrufen|bestätigen|invia|paga|compra|elimina|chiama|conferma)( |$)",
         )
         private val SEND = Regex("(^|\\W)(send|post|reply|submit|enviar|envoyer|senden|invia)(\\W|$)", RegexOption.IGNORE_CASE)
+        private val POST = Regex("^(post|publish|tweet|publicar|publier)( now)?$", RegexOption.IGNORE_CASE)
         private val CALL = Regex("(^|\\W)(call|dial|llamar|appeler|ligar|anrufen|chiama)(\\W|$)", RegexOption.IGNORE_CASE)
         private val RISKY_IDS = setOf("send", "pay", "buy", "purchase", "checkout", "order", "delete", "submit", "post", "publish", "call", "confirm", "transfer", "uninstall", "trash", "remove", "discard", "erase", "block", "logout", "signout")
         private val YES_WORDS = setOf("yes", "sí", "oui", "ja", "sim")

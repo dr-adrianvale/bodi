@@ -117,6 +117,10 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private fun orbBack() { orbHome?.let { home -> orbHome = null; orbWindow.change { y = home } } }
 
     fun mood(m: Mood) { orb.mood = m }
+
+    /** A long task can't go on behind a locked screen, so the screen stays on until it is finished. */
+    fun keepAwake(on: Boolean) { if (awake != on) { awake = on; orbWindow.keepAwake(on) } }
+    private var awake = false
     fun level(v: Float) { orb.level = v }
     fun status(t: String?) { status.text = t.orEmpty(); status.visibility = if (t.isNullOrBlank()) View.GONE else View.VISIBLE; if (!t.isNullOrBlank()) show() }
 

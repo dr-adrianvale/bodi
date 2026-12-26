@@ -87,6 +87,7 @@ import app.bodi.core.life.Life
 import app.bodi.core.life.Memory
 import app.bodi.core.life.Saved
 import app.bodi.core.life.Speed
+import app.bodi.core.agent.Unfinished
 import app.bodi.core.llm.Provider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -158,6 +159,19 @@ class MainActivity : ComponentActivity() {
         val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
         val onTime = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         item { Hero(on && mic) }
+        life.unfinished?.takeIf { System.currentTimeMillis() - it.at < Unfinished.KEPT_MS }?.let { u ->
+            item {
+                Glass {
+                    Heading("Not finished")
+                    Text(u.request, color = Color.White, fontSize = 17.sp, lineHeight = 25.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    if (u.left.isNotEmpty()) Text("Still to do: ${u.left.joinToString(", ")}", Modifier.padding(top = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    Row {
+                        TextButton({ BodiService.running?.typed("carry on") }, enabled = on) { Text("Carry on", color = Accent, fontSize = 16.sp) }
+                        TextButton({ app.store.update { it.copy(unfinished = null) } }) { Text("Forget it", color = Soft, fontSize = 16.sp) }
+                    }
+                }
+            }
+        }
         if (!(on && mic && people && notes && onTime && app.settings.ready)) item {
             Glass {
                 Heading("Set up")

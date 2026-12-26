@@ -31,7 +31,8 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
     fun learn(request: String, outcome: Outcome, endPackage: String): Route? {
         if (outcome.ending != Ending.DONE || !outcome.repeatable || FAILED.containsMatchIn(outcome.spoken)) return null
         val steps = outcome.steps.filterNot { it.step is Step.Wait }
-        if (steps.size !in 2..15) return null
+        // How long something took to download says nothing about next time.
+        if (steps.size !in 2..15 || steps.any { it.step is Step.WaitFor }) return null
         // Must begin somewhere reachable from anywhere.
         val first = steps.first().step
         if (first !is Step.OpenApp && first !is Step.OpenUrl && !(first is Step.Press && first.key == SystemKey.HOME)) return null
@@ -81,7 +82,7 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
 
     suspend fun replay(route: Route, values: List<String>, request: String, phone: Phone, gate: RiskGate, approver: Approver): Replay {
         val steps = route.steps.map { fill(it, values) }
-        val result = StepRunner(phone, gate, approver).run(steps, phone.screen(), request)
+        val result = StepRunner(phone, gate, approver = approver).run(steps, phone.screen(), request)
         val finished = result.stopped == null && result.screen.packageName == route.endPackage
         return Replay(finished, result.done, result.declined)
     }

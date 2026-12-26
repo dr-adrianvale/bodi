@@ -81,9 +81,12 @@ class Settings(context: Context) {
 
     private var cached: Llm? = null
     fun changed() { cached = null }
+    /** Tests answer in the model's place. */
+    internal var standIn: Llm? = null
 
     @Synchronized
     fun llm(): Llm? {
+        standIn?.let { return it }
         if (!ready) return null
         return cached ?: provider.connect(apiKey, baseUrl, fastModel, deepModel).also { cached = it }
     }

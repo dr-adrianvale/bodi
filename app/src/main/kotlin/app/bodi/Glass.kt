@@ -91,6 +91,7 @@ class GlassWindow(service: Context, content: View, private val radius: Float, gl
     fun change(block: WindowManager.LayoutParams.() -> Unit) { window.attributes = window.attributes.apply(block) }
     val place: WindowManager.LayoutParams get() = window.attributes
 
+    fun keepAwake(on: Boolean) = if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     fun touchable(on: Boolean) = if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) else window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
     fun typing(on: Boolean) = if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) else window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
 

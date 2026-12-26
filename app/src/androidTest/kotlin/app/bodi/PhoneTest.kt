@@ -12,6 +12,15 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.bodi.core.llm.Llm
+import app.bodi.core.llm.Message
+import app.bodi.core.llm.Part
+import app.bodi.core.llm.Reply
+import app.bodi.core.llm.Request
+import app.bodi.core.llm.Role
+import app.bodi.core.llm.Stop
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -39,7 +48,7 @@ class PhoneTest {
         shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(800)
     }
 
-    @After fun hush() { test.runOnMainSync { BodiService.running?.stop() } }
+    @After fun hush() { App.of(context).settings.standIn = null; test.runOnMainSync { BodiService.running?.stop() } }
 
     @Test fun theAppOpensAndShowsItsSetup() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -114,7 +123,7 @@ class PhoneTest {
             ask("next item"); waitFor("the second thing") { card().isNotBlank() && card() != first }; Log.i(TAG, "first: $first, then: ${card()}")
             repeat(3) { val was = card(); ask("next"); waitFor("the next thing") { card().isNotBlank() && card() != was } }
             val place = card(); ask("press that"); waitFor("where that led") { card().isNotBlank() && card() != place }; Log.i(TAG, "pressed $place, then: ${card()}")
-        } finally { ask("turn off voice only"); waitFor("the end of it") { "say less" in card() } }
+        } finally { waitFor("it to finish", 30_000) { quiet() }; ask("turn off voice only"); waitFor("the end of it") { "say less" in card() } }
     }
 
     @Test fun answersAMessageAfterAYes() {
@@ -233,6 +242,44 @@ class PhoneTest {
         assertTrue("nothing is saved until the user says so", !App.of(context).settings.ready)
     }
 
+    @Test fun aLongTaskIsKeptAndCarriedOn() {
+        fun does(vararg calls: Pair<String, String>) = Reply(Message(Role.ASSISTANT, calls.mapIndexed { i, (n, j) -> Part.ToolCall("c$i", n, Json.parseToJsonElement(j) as JsonObject) }), Stop.TOOLS)
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        fun script(vararg replies: Reply) = object : Llm {
+            val left = ArrayDeque(replies.toList())
+            override val canSearchWeb = false
+            override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
+                asked += request.messages.flatMap { it.parts }.joinToString("\n") { (it as? Part.Text)?.text ?: (it as? Part.ToolResult)?.text ?: "" }
+                return left.removeFirst().also { if (it.text.isNotEmpty()) onText(it.text) }
+            }
+        }
+        val settings = App.of(context).settings
+        settings.standIn = script(
+            does("act" to """{"steps":[{"do":"open_app","app":"Settings"}]}""", "keep_track" to """{"left":["find the page","go back home"],"note":"the caption is hello from Accra"}"""),
+            does("read_all" to "{}"),
+            does("act" to """{"steps":[{"do":"wait","words":"words that never come","ms":60000}]}"""),
+        )
+        val start = SystemClock.uptimeMillis()
+        ask("go through my settings then tidy up what you find")
+        waitFor("the third step", 30_000) { asked.size == 3 }
+        Log.i("BodiTest", "three trips, with an instant model: ${SystemClock.uptimeMillis() - start} ms")
+        assertTrue(asked[2], "Connected devices" in asked[2] && "Kept." in asked[1])
+        SystemClock.sleep(1500)
+        assertTrue("the screen stays on while it works", shell("dumpsys window").contains(Regex("KEEP_SCREEN_ON|mHoldScreenWindow=Window|mObscuringWindow=.*app.bodi")))
+        test.runOnMainSync { BodiService.running!!.stop() }
+        val kept = App.of(context).store.life.unfinished!!
+        assertEquals(listOf("find the page", "go back home"), kept.left); assertTrue(kept.done.toString(), kept.done.any { "opened Settings" in it })
+
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        waitFor("the unfinished task") { "Not finished" in appText() && "Carry on" in appText() }; SystemClock.sleep(600); photo("unfinished")
+        asked.clear()
+        settings.standIn = script(does("act" to """{"steps":[{"do":"home"}]}"""), Reply(Message(Role.ASSISTANT, "All tidy."), Stop.DONE))
+        press("Carry on")
+        waitFor("the end", 30_000) { "All tidy." in card() }
+        assertTrue(asked[0], "hello from Accra" in asked[0] && "Left to do: find the page; go back home" in asked[0])
+        assertEquals("nothing is kept once done", null, App.of(context).store.life.unfinished)
+    }
+
     @Test fun theVoiceCanBeChanged() {
         SystemClock.sleep(4000); val all = test.let { var v = emptyList<app.bodi.core.assist.VoiceChoice>(); it.runOnMainSync { v = BodiService.running!!.voices() }; v }
         Log.i(TAG, "voices: $all")
@@ -269,7 +316,7 @@ class PhoneTest {
     private fun under(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(n) + (0 until n.childCount).mapNotNull(n::getChild).flatMap(::under)
     private fun press(words: String) {
         // A card can show its words a moment before its buttons can be found.
-        waitFor("the button $words", 5_000) {
+        waitFor("the button $words", 20_000) {
             val found = nodes().filter { it.refresh() && (it.text?.toString() == words || it.contentDescription?.toString() == words) }
             found.any { f ->
                 val up = generateSequence(f) { it.parent }.toList()

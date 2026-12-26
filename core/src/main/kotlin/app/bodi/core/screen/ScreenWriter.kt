@@ -46,6 +46,16 @@ class ScreenWriter(private val maxNodes: Int = 140, private val maxLabel: Int = 
         if (useful.isEmpty()) append("(this app shares no readable content; use look to see it)\n")
     }.trimEnd()
 
+    /** What [write] had to cut short: one item, or everything on screen, with secrets still hidden. */
+    fun inFull(screen: ScreenSnapshot, ref: Int?): String? {
+        val codeScreen = Redactor.mentionsCode(screen.allText)
+        val nodes = if (ref == null) screen.nodes.filter { it.spokenLabel.isNotEmpty() } else listOf(screen.node(ref) ?: return null)
+        return nodes.filterNot { Redactor.isSecretField(it) }.map { n ->
+            val said = n.text.ifBlank { n.spokenLabel }
+            Redactor.redact(if (codeScreen) Redactor.redactLoneCode(said) else said).trim()
+        }.distinct().joinToString("\n").take(FULL).ifBlank { null }
+    }
+
     /** Keep every control first, then as much plain text as fits, in reading order. */
     private fun prioritise(nodes: List<UiNode>): List<UiNode> {
         val controls = nodes.filter { it.actionable }.take(maxNodes)
@@ -67,6 +77,7 @@ class ScreenWriter(private val maxNodes: Int = 140, private val maxLabel: Int = 
     }
 
     companion object {
+        private const val FULL = 6_000
         private val WHITESPACE = Regex("\\s+")
 
         fun zone(n: UiNode, s: ScreenSnapshot): String {
