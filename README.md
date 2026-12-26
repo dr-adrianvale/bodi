@@ -13,6 +13,8 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | Say | What happens |
 |---|---|
 | "Hey Bodi" | Wakes it, and only for your voice. Stays on the phone, and has an off switch |
+| "Open Claude, download the video, then post it on TikTok with the caption" | Long jobs across several apps. Bodi keeps its own notes, waits out slow downloads, and asks before anything is posted |
+| "Carry on" | Picks a long job up again after a lost connection, a locked phone or a "stop" |
 | "Is this true?" | A first impression at once, then an answer with sources |
 | "Save this video" | Bookmarked with a reminder. Bodi looks at the video and its caption, and researches it while you get on with your day |
 | "Is this a scam?" | Warning signs are spotted on the phone, and a link's website is checked for being suspiciously new |
@@ -102,7 +104,7 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 ## Privacy
 
-There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
 
 ## Thanks
 

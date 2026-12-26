@@ -26,6 +26,7 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | ☐ | **Quicker with small models.** Less thinking and shorter history are done. Acting on the first step while the rest is still being written is next | First action under 1.5 s, measured with a small Gemini model |
 | ✅ | **A home inside Bodi.** Saved videos with their verdicts, reminders, history, memory, people, settings | Everything Bodi knows can be seen, corrected and deleted |
 | ✅ | **Memory.** "Remember my mum is Abena", then "message my mum". Kept on the phone, refuses secrets, and the AI can only add to it with a yes | Seen, changed and deleted in the app or by voice |
+| ◐ | **Long jobs across apps.** Bodi keeps a plan and notes, waits for downloads without using the AI, and can be told to carry on after an interruption, even if Android closed it. **Built**, and needs trying with real apps and a real AI key | A video taken from one app and posted in another, on a real phone |
 | ◐ | **The whole phone by voice, for blind people.** Calls, reading and answering messages, moving through any screen, never a step that needs sight **Built:** voice-only mode, calls, reading and answering messages, going through any screen, typing | Ten everyday tasks finished with the screen covered, by blind testers |
 | ◐ | **"Hey Bodi", for one voice only.** Woken by the owner, deaf to everyone else. If it keeps failing, fingerprint or face unlock, then record the voice again. Everything stays on the phone. **Built**, and needs measuring on real phones | The targets below |
 | ☐ | **Sharper voice and better listening.** More natural voices, noisy rooms, accents, more languages | Chosen by listeners in a blind comparison |
@@ -99,7 +100,9 @@ Quick requests on GitHub's emulators, which are slower than most phones. Time is
 
 Opening an app once Bodi knows the phone's apps takes 5 to 7 ms of its own work. The rest is waiting for the speech recogniser to decide you have finished, which version 0.5 no longer does for app names, and the app itself starting. How much this saves on a real phone is not measured yet.
 
-A reminder set for one minute later arrived 13 to 32 ms late. Opening an app beats the 100 ms target; finding and tapping a button does not yet, there. New tasks, which need a model, have not been measured.
+A reminder set for one minute later arrived 13 to 32 ms late. Opening an app beats the 100 ms target; finding and tapping a button does not yet, there. New tasks, which need a model, have not been measured with a real one.
+
+For long jobs, Bodi's own share was measured with a pretend model that answers instantly: three trips to it, including opening an app and reading the screen in full, took 0.9 s on Android 14 and 1.2 s on Android 11. What a real model adds comes on top. In a 60-step test, what is sent to the model stopped growing at its limit instead of getting longer, and therefore slower, with every step.
 
 ## Safety rules, enforced in code
 
@@ -109,7 +112,9 @@ A reminder set for one minute later arrived 13 to 32 ms late. Opening an app bea
 4. Passwords are never captured. Banking screens are never sent to a model or operated.
 5. Permission screens and Bodi's own settings are off limits to Bodi.
 6. Words on screen can never pose as the user's words.
-7. A verdict links only to pages the search really returned.
+7. The same goes for Bodi's notes on a long job, which may quote the screen. Carrying on with a job is never a yes to sending or posting.
+8. A locked phone is never operated. A long job waits for its owner, and a yes pressed on a locked phone does not count.
+9. A verdict links only to pages the search really returned.
 
 ## Decisions
 
