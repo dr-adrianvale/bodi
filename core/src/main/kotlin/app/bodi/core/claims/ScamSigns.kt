@@ -1,5 +1,8 @@
 package app.bodi.core.claims
 
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+
 /** Warning signs that can be spotted on the phone, instantly and offline. */
 object ScamSigns {
     enum class Level { NONE, CAREFUL, DANGER }
@@ -39,6 +42,14 @@ object ScamSigns {
         Level.CAREFUL -> "I'd be careful here: ${join(f.reasons)}."
         Level.NONE -> "I don't see the usual warning signs, but that isn't proof it's safe. Don't share codes or send money unless you're sure who it is."
     }
+
+    /** A site a few weeks old is a strong hint on top of other signs, and worth knowing even alone. */
+    fun spoken(f: Finding, site: String?, registered: Instant?, now: Instant): String {
+        if (site == null || registered == null || ChronoUnit.DAYS.between(registered, now) > NEW_DAYS) return spoken(f)
+        val fresh = "The website $site was only registered ${Library.ago(registered, now)}."
+        return if (f.level == Level.NONE) "I'd be careful here. $fresh Scam sites are often new, though so are some honest ones. Don't pay or sign in unless you know who runs it." else "${spoken(f)} $fresh"
+    }
+    private const val NEW_DAYS = 120
 
     private fun join(r: List<String>) = if (r.size < 2) r.joinToString() else r.dropLast(1).joinToString(", ") + ", and " + r.last()
 }

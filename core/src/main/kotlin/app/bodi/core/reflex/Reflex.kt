@@ -15,6 +15,7 @@ sealed interface Intent {
     data object WhatDidISave : Intent
     data object WhoToCheckOn : Intent
     data object Help : Intent
+    data object WhatDidIMiss : Intent
     data object HowFast : Intent
     data object ChangeVoice : Intent
     data class SpeakFaster(val faster: Boolean) : Intent
@@ -61,6 +62,7 @@ object Reflex {
     private val SCAM = rx("(?:is (?:this|that|it) (?:a )?(?:scam|fraud|phishing|safe|spam)|(?:check|look) (?:if|whether) (?:this|it) is a scam|can i trust (?:this|them|him|her|it)|scam check)")
     private val SAVED = rx("(?:what (?:did|have) i saved?|(?:show|read|open|list)(?: me)? (?:my )?(?:saved|bookmarks|saves|saved (?:videos|things|items|posts)))")
     private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
+    private val MISSED = rx("(?:what (?:did|have) i miss(?:ed)?|catch me up|(?:do i have |have i got |are there )?any (?:new )?(?:messages|notifications)|read (?:me )?(?:my |the )?(?:new )?(?:notifications|messages)|who (?:messaged|texted|wrote to) me)(?: today)?")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
     private val PACE = rx("how (?:fast|quick) are you|what(?:'?s| is) your speed|speed (?:test|report)")
     private val VOICE = rx("(?:change|switch) (?:your |the )?voice|(?:use|try) (?:a |an )?(?:different|another|new|nicer|better) voice|next voice")
@@ -111,6 +113,7 @@ object Reflex {
             has(SCAM) -> return Intent.ScamCheck
             has(SAVED) -> return Intent.WhatDidISave
             has(WHO) -> return Intent.WhoToCheckOn
+            has(MISSED) -> return Intent.WhatDidIMiss
             has(HELP) -> return Intent.Help
             has(PACE) -> return Intent.HowFast
             has(VOICE) -> return Intent.ChangeVoice

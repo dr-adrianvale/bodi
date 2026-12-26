@@ -67,6 +67,7 @@ class FakeBody : Body {
     override fun researchSoon() { research++ }
     override fun contacts(name: String) = people.filter { name.lowercase() in it.name.lowercase() }
     override fun hasWhatsApp() = whatsapp
+    var notes: List<app.bodi.core.assist.Note>? = null; override fun waiting() = notes
     override fun pointAt(node: UiNode) { said += "point ${node.spokenLabel}" }
     override fun say(instruction: String) { said += instruction }
     override fun clear() {}

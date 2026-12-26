@@ -45,7 +45,8 @@ data class ClaimVerdict(
 @Serializable
 data class Moment(val app: String, val screenText: String, val heard: String = "", val link: String = "")
 
-class ClaimChecker(private val llm: Llm) {
+/** With a [lookup], facts can be checked by a model that has no search of its own. */
+class ClaimChecker(private val llm: Llm, private val lookup: Lookup? = null) {
 
     /** An immediate, clearly unsourced reaction, while the real check runs. */
     suspend fun quickTake(moment: Moment, claim: String?, picture: Picture?, onText: (String) -> Unit): String =
@@ -55,11 +56,12 @@ class ClaimChecker(private val llm: Llm) {
     suspend fun research(moment: Moment, claim: String?, pictures: List<Picture> = emptyList(), thorough: Boolean = true): ClaimVerdict {
         var messages = listOf(question(moment, claim, pictures))
         val found = LinkedHashMap<String, Source>()
+        val library = lookup?.takeUnless { llm.canSearchWeb }?.let { Library(it, patient = thorough) }
         var nudged = false
-        repeat(8) {
+        repeat(if (library == null) 8 else 12) { round ->
             val reply = llm.ask(
                 Request(
-                    Prompts.RESEARCH, messages, listOf(REPORT), if (thorough) Tier.DEEP else Tier.FAST,
+                    Prompts.RESEARCH, messages, if (library == null) listOf(REPORT) else Library.ALL + REPORT, if (thorough) Tier.DEEP else Tier.FAST,
                     webSearch = llm.canSearchWeb, maxTokens = if (thorough) 16_000 else 6_000,
                 ),
             )
@@ -70,8 +72,15 @@ class ClaimChecker(private val llm: Llm) {
                 Stop.PAUSED -> messages = messages + reply.message
                 else -> {
                     val call = reply.toolCalls.firstOrNull { it.name == REPORT.name }
-                    val verdict = call?.let { parse(it.input, found.values.toList(), llm.canSearchWeb) }
+                    library?.let { found += it.seen }
+                    val verdict = call?.let { parse(it.input, found.values.toList(), llm.canSearchWeb || library?.useful == true) }
                     if (verdict != null) return verdict
+                    if (library != null && call == null && reply.toolCalls.isNotEmpty()) {
+                        val answers = reply.toolCalls.map { library.answer(it) }
+                        val hurry = if (round >= 8) listOf(Part.Text("That is enough searching. Now call report_verdict.")) else emptyList()
+                        messages = messages + reply.message + Message(Role.USER, answers + hurry)
+                        return@repeat
+                    }
                     if (nudged) throw LlmException("I couldn't reach a clear answer on that.", true)
                     nudged = true
                     // Every call needs its own answer, even when one reply holds several.

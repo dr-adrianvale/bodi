@@ -16,7 +16,7 @@ enum class Provider(
 ) {
     CLAUDE(
         "Claude", "https://api.anthropic.com", ClaudeLlm.FAST_MODEL, ClaudeLlm.DEEP_MODEL, "https://platform.claude.com/settings/keys",
-        "Paid. The only choice here that can search the web to check facts.",
+        "Paid. Searches the whole web to check facts, so it finds the most.",
     ),
     GEMINI(
         "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-lite-latest", "gemini-flash-latest", "https://aistudio.google.com/apikey",
@@ -59,7 +59,7 @@ enum class Provider(
     }
 }
 
-private const val NO_SEARCH = "It can't look facts up online, so Bodi will tell you a claim wasn't checked."
+private const val NO_SEARCH = "To check facts, Bodi looks them up itself in Wikipedia and world news, which finds less than a full web search."
 
 /** Where services that share the "chat completions" format differ in ways that break tasks. */
 enum class Dialect { PLAIN, GEMINI, OPENAI, OPENROUTER }

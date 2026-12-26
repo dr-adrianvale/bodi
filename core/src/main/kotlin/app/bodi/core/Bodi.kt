@@ -11,8 +11,11 @@ import app.bodi.core.agent.Human
 import app.bodi.core.agent.Pointer
 import app.bodi.core.agent.Reminders
 import app.bodi.core.agent.Routes
+import app.bodi.core.assist.Missed
 import app.bodi.core.assist.Narrator
+import app.bodi.core.assist.Note
 import app.bodi.core.claims.ClaimChecker
+import app.bodi.core.claims.Lookup
 import app.bodi.core.claims.Moment
 import app.bodi.core.claims.Moments
 import app.bodi.core.claims.ScamSigns
@@ -36,6 +39,12 @@ import app.bodi.core.safety.Redactor
 import app.bodi.core.safety.RiskGate
 import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.ScreenWriter
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -46,23 +55,17 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.URLEncoder
-import java.time.Instant
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 data class Contact(val name: String, val number: String)
 
 /** Works through saved items in the background, with or without the overlay running. */
-class Researcher(private val store: LifeStore, private val llm: () -> Llm?) {
+class Researcher(private val store: LifeStore, private val llm: () -> Llm?, private val lookup: Lookup? = null) {
     /** Returns the ones that got an answer. */
     suspend fun run(limit: Int = 3): List<Saved> {
         val brain = llm() ?: return emptyList()
         val finished = ArrayList<Saved>()
         for (item in store.life.toResearch().take(limit)) {
-            val result = runCatching { ClaimChecker(brain).research(item.moment, null, store.pictures(item.id)) }
+            val result = runCatching { ClaimChecker(brain, lookup).research(item.moment, null, store.pictures(item.id)) }
             result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             val offline = (result.exceptionOrNull() as? LlmException)?.let { it.cause is java.io.IOException && it.retryable } == true
             store.update { l ->
@@ -98,6 +101,8 @@ interface Body : Pointer {
     fun researchSoon()
     fun contacts(name: String): List<Contact>
     fun hasWhatsApp(): Boolean
+    /** Notifications waiting now. Null if the user hasn't allowed it, in which case the way to allow it is opened. */
+    fun waiting(): List<Note>?
 }
 
 /**
@@ -114,6 +119,7 @@ class Bodi(
     /** Null until the user has set up an AI service. Everything on-device works without one. */
     private val llm: () -> Llm?,
     private val privateApps: PrivateApps = PrivateApps(),
+    private val lookup: Lookup? = null,
     val moments: Moments = Moments(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
@@ -197,6 +203,7 @@ class Bodi(
             is Intent.KeepInTouch -> return keepInTouch(intent)
             Intent.WhatDidISave -> return say(savedSummary())
             Intent.WhoToCheckOn -> return say(friendSummary())
+            Intent.WhatDidIMiss -> return say(body.waiting()?.let { Missed.spoken(it, privateApps) } ?: "To tell you what you missed, I need to see your notifications. Turn on Bodi in this list, then ask me again.")
             Intent.Help -> return say(HELP)
             Intent.HowFast -> return say(Speed.spoken(store.life.timings))
             else -> Unit
@@ -239,7 +246,7 @@ class Bodi(
         when (intent) {
             Intent.ReadScreen -> say(Narrator.read(phone.screen()))
             Intent.WhatCanIDo -> say(Narrator.options(phone.screen()))
-            Intent.ScamCheck -> say(ScamSigns.spoken(ScamSigns.check(phone.screen().allText + "\n" + moments.recentSpeech(clock()))))
+            Intent.ScamCheck -> scamCheck()
             Intent.ThatWasWrong -> say(if (routes.forgetLast()) "Sorry. I won't do it that way again. Tell me what you wanted." else "Sorry about that. Tell me what you wanted.")
             is Intent.Press -> if (!phone.press(intent.key)) say("That didn't work.")
             is Intent.Scroll -> if (!phone.scroll(null, phone.screen(), intent.direction)) say("It won't move any further.")
@@ -296,12 +303,21 @@ class Bodi(
         return Moment(s.appName, writer.write(s), (captions + "\n" + moments.recentSpeech(clock())).trim(), URL.find(s.allText)?.value.orEmpty())
     }
 
+    private suspend fun scamCheck() {
+        val s = phone.screen()
+        val found = ScamSigns.check(s.allText + "\n" + moments.recentSpeech(clock()))
+        // The signs are read on the phone. Only a link's website name is looked up, and never from a private app.
+        val site = if (privateApps.isPrivate(s)) null else URL.find(s.allText)?.value?.let(ClaimChecker::site)
+        val since = site?.let { withTimeoutOrNull(2500) { lookup?.registered(it) } }
+        say(ScamSigns.spoken(found, site, since, Instant.ofEpochMilli(clock())))
+    }
+
     private suspend fun factCheck(claim: String?) {
         val m = moment() ?: return
         val brain = llm() ?: return say("${ScamSigns.spoken(ScamSigns.check(m.screenText + "\n" + m.heard))} To check facts online I need an AI key. $ASK_KEY")
         human.status("Checking")
         val picture = if (Redactor.showsSecret(phone.screen())) null else phone.picture()
-        val checker = ClaimChecker(brain)
+        val checker = ClaimChecker(brain, lookup)
         coroutineScope {
             // Both start together, so the real answer is already on its way during the first impression.
             val verdict = async { runCatching { checker.research(m, claim, listOfNotNull(picture), thorough = false) } }
@@ -357,7 +373,7 @@ class Bodi(
         return "Saved. I'll look into it and remind you ${say(whenAt)}." + if (asked) " I didn't catch the time you wanted, so say it again to change it." else ""
     }
 
-    suspend fun researchSaved(limit: Int = 3) = Researcher(store, llm).run(limit)
+    suspend fun researchSaved(limit: Int = 3) = Researcher(store, llm, lookup).run(limit)
 
     // ---- People ------------------------------------------------------------------------
 
@@ -490,7 +506,7 @@ class Bodi(
         private const val CHAT_OPENS_MS = 20_000L
         private const val ASK_KEY = "You can add one in Bodi's settings."
         private const val NO_KEY = "For that I need an AI key. $ASK_KEY Without one I can still open apps, read the screen, send messages, set reminders and check for scams."
-        private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. Save this. Message Ada saying I'm on my way. " +
+        private const val HELP = "You can say: read the screen. What can I do here. Is this true. Is this a scam. What did I miss. Save this. Message Ada saying I'm on my way. " +
             "Remind me to call Mum tomorrow at nine. Or, show me how to, and I'll teach you. Say stop at any time."
 
         fun spoken(v: app.bodi.core.claims.ClaimVerdict) = buildString {

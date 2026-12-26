@@ -24,6 +24,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.bodi.core.Researcher
 import app.bodi.core.claims.Moment
+import app.bodi.core.claims.WebLookup
 import app.bodi.core.life.Reminder
 import app.bodi.core.life.Saved
 import java.time.ZoneId
@@ -87,7 +88,7 @@ object Work {
 class ResearchWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
     override suspend fun doWork(): Result {
         val app = App.of(applicationContext)
-        Researcher(app.store, app.settings::llm).run().forEach { s ->
+        Researcher(app.store, app.settings::llm, WebLookup()).run().forEach { s ->
             val v = s.verdict ?: return@forEach
             Notify.post(applicationContext, s.id.hashCode(), App.FINDINGS, "${v.ruling.spoken}: ${s.title}", v.summary)
         }

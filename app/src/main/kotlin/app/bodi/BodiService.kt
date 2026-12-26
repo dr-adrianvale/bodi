@@ -19,9 +19,11 @@ import android.view.accessibility.AccessibilityEvent
 import app.bodi.core.Bodi
 import app.bodi.core.Body
 import app.bodi.core.Contact
+import app.bodi.core.assist.Note
 import app.bodi.core.assist.VoiceChoice
 import app.bodi.core.assist.Voices
 import app.bodi.core.claims.Moments
+import app.bodi.core.claims.WebLookup
 import app.bodi.core.life.Reminder
 import app.bodi.core.safety.PrivateApps
 import app.bodi.core.screen.UiNode
@@ -67,7 +69,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         val o = Overlay(this, this).also { overlay = it }
         val p = AndroidPhone(this) { photo, block -> withContext(Dispatchers.Main) { o.aside(photo, block) } }.also { phone = it }
         voice = Voice(this, this)
-        bodi = Bodi(scope, p, this, app.store, app.settings::llm, privateApps, moments)
+        bodi = Bodi(scope, p, this, app.store, app.settings::llm, privateApps, WebLookup(), moments)
         accessibilityButtonController.registerAccessibilityButtonCallback(shortcut)
         running = this
     }
@@ -208,6 +210,10 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun schedule(reminder: Reminder) = Alarms.set(this, reminder)
     override fun researchSoon() = Work.researchSoon(this)
     override fun hasWhatsApp() = packageManager.getLaunchIntentForPackage("com.whatsapp") != null
+
+    override fun waiting(): List<Note>? = NotesService.waiting(this) ?: null.also {
+        startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     @SuppressLint("Recycle")
     override fun contacts(name: String): List<Contact> {

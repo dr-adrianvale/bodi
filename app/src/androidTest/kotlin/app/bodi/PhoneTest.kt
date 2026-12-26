@@ -89,6 +89,9 @@ class PhoneTest {
         val id = Regex("_id=(\\d+)").findAll(shell("content query --uri content://com.android.contacts/raw_contacts --projection _id")).last().groupValues[1]
         fun data(kind: String, value: String) = shell("content insert --uri content://com.android.contacts/data --bind raw_contact_id:i:$id --bind mimetype:s:vnd.android.cursor.item/$kind --bind data1:s:$value")
         data("name", "Zainab"); data("phone_v2", "+15550100123")
+        // The first start of the messaging app can take a slow emulator half a minute, which is not what this tests.
+        shell("am start -a android.intent.action.SENDTO -d smsto:+15550100123"); waitFor("the messaging app", 90_000) { "SMS" in appText() || nodes().any { it.isEditable } }
+        shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500)
         ask("text Zainab saying running late")
         Log.i(TAG, "draft after " + timed { waitFor("the draft", 30_000) { "running late" in appText() } } + " ms, card: ${card()}")
         waitFor("the question", 25_000) { "Send “running late” to Zainab?" in card() }; photo("question")
@@ -109,6 +112,22 @@ class PhoneTest {
         SystemClock.sleep(2500); assertEquals("it stays away while Bodi talks", 1, overlays().size)
         ask("remind me to stretch in 3 hours"); waitFor("a new answer") { "I'll remind you" in card() }
         waitFor("the card to leave by itself", 40_000) { overlays().size == 1 }
+    }
+
+    @Test fun tellsWhatWasMissed() {
+        shell("cmd notification allow_listener app.bodi/app.bodi.NotesService")
+        // The test script had someone text this phone.
+        waitFor("the summary", 30_000) { if ("Are you home" !in card()) { ask("what did I miss"); SystemClock.sleep(1500) }; "Are you home" in card() }; photo("missed")
+        Log.i(TAG, "missed: ${card()}")
+        shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService")
+    }
+
+    @Test fun factsCanBeLookedUp() = kotlinx.coroutines.runBlocking<Unit> {
+        val web = app.bodi.core.claims.WebLookup()
+        val found = web.search("ponzi scheme", patient = true); val since = web.registered("example.com")
+        Log.i(TAG, "found ${found.map { it.url }}, example.com since $since")
+        assertTrue("$found", found.any { "wikipedia.org" in it.url && it.text.length > 100 }); assertTrue("$since", since != null)
+        found.firstOrNull { it.text.isEmpty() }?.let { Log.i(TAG, "read ${it.url}: ${web.read(it.url)?.length} letters") }
     }
 
     @Test fun aWrongGeminiKeyIsExplained() {
