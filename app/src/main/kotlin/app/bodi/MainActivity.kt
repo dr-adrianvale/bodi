@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume(); refresh++
+        BodiService.running?.makeRoom()
         // Exact timing may just have been allowed, or taken away, which cancels alarms.
         App.of(this).store.life.reminders.forEach { Alarms.set(this, it) }
     }
@@ -235,6 +236,7 @@ class MainActivity : ComponentActivity() {
         var url by remember { mutableStateOf(s.baseUrl) }
         var fast by remember { mutableStateOf(s.fastModel) }
         var deep by remember { mutableStateOf(s.deepModel) }
+        var models by remember { mutableStateOf(s.fastModel.isNotEmpty() || s.deepModel.isNotEmpty()) }
         var missing by remember { mutableStateOf(false) }
         var checking by remember { mutableStateOf(false) }
         var problem by remember { mutableStateOf("") }
@@ -278,8 +280,10 @@ class MainActivity : ComponentActivity() {
                     if (provider.keyPage.isNotEmpty()) TextButton({ runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(provider.keyPage))) } }) { Text("Get a ${provider.title} key", color = Accent) }
                     if (provider == Provider.OTHER) OutlinedTextField(url, { url = it; changed() }, label = { Text("Address (https://…/v1)") }, singleLine = true, enabled = !checking)
                     OutlinedTextField(key, { key = it; changed() }, label = { Text(if (same && s.ready) "Key (saved)" else "Paste your key") }, singleLine = true, enabled = !checking, visualTransformation = PasswordVisualTransformation())
-                    OutlinedTextField(fast, { fast = it; changed() }, label = { Text("Fast model") }, placeholder = { Text(provider.fast) }, singleLine = true, enabled = !checking)
-                    OutlinedTextField(deep, { deep = it; changed() }, label = { Text("Research model") }, placeholder = { Text(provider.deep) }, singleLine = true, enabled = !checking)
+                    if (models || provider == Provider.OTHER) {
+                        OutlinedTextField(fast, { fast = it; changed() }, label = { Text("Fast model") }, supportingText = { Text(provider.fast.ifEmpty { "Needed" }) }, singleLine = true, enabled = !checking)
+                        OutlinedTextField(deep, { deep = it; changed() }, label = { Text("Research model") }, supportingText = { Text(provider.deep.ifEmpty { "Same as the fast model if left empty" }) }, singleLine = true, enabled = !checking)
+                    } else TextButton({ models = true }) { Text("Choose other models", color = Soft) }
                     val wrong = problem.ifEmpty { if (!missing) "" else if (provider == Provider.OTHER) "Add the address and a fast model first." else "Paste your key first." }
                     if (wrong.isNotEmpty()) Text(wrong, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFFFFB4A9))
                 }

@@ -116,6 +116,7 @@ class PhoneTest {
         waitFor("the home screen") { "Connect Claude or another AI" in appText() }
         press("Turn on"); waitFor("the services") { "OpenRouter" in appText() }
         press("Gemini"); waitFor("where to get a key") { "Get a Gemini key" in appText() }; photo("gemini")
+        assertEquals("nothing of Bodi's covers its own buttons", 1, overlays().size)
         val box = nodes().first { it.isEditable }
         box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "not-a-real-key") })
         SystemClock.sleep(500); press("Save")
