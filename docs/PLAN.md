@@ -16,7 +16,7 @@
 
 ## Version 3: the phone, without needing to see or touch it
 
-Everything asked for, in the order it will be built. Each step ships on its own, tested on real Android.
+Everything asked for, in the order it will be built. Each step ships on its own, tested on real Android. ✅ done, ◐ built but not yet tried by the people it is for, ☐ to do.
 
 | | Step | Done when |
 |---|---|---|
@@ -26,8 +26,8 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | ☐ | **Quicker with small models.** Less thinking and shorter history are done. Acting on the first step while the rest is still being written is next | First action under 1.5 s, measured with a small Gemini model |
 | ✅ | **A home inside Bodi.** Saved videos with their verdicts, reminders, history, memory, people, settings | Everything Bodi knows can be seen, corrected and deleted |
 | ✅ | **Memory.** "Remember my mum is Abena", then "message my mum". Kept on the phone, refuses secrets, and the AI can only add to it with a yes | Seen, changed and deleted in the app or by voice |
-| ☐ | **The whole phone by voice, for blind people.** Calls, reading and answering messages, moving through any screen, never a step that needs sight | Ten everyday tasks finished with the screen covered, by blind testers |
-| ☐ | **"Hey Bodi", for one voice only.** Woken by the owner, deaf to everyone else. If it keeps failing, fingerprint or face unlock, then record the voice again. Everything stays on the phone | The targets below |
+| ◐ | **The whole phone by voice, for blind people.** Calls, reading and answering messages, moving through any screen, never a step that needs sight **Built:** voice-only mode, calls, reading and answering messages, going through any screen, typing | Ten everyday tasks finished with the screen covered, by blind testers |
+| ◐ | **"Hey Bodi", for one voice only.** Woken by the owner, deaf to everyone else. If it keeps failing, fingerprint or face unlock, then record the voice again. Everything stays on the phone. **Built**, and needs measuring on real phones | The targets below |
 | ☐ | **Sharper voice and better listening.** More natural voices, noisy rooms, accents, more languages | Chosen by listeners in a blind comparison |
 | ☐ | **Papers and letters.** Point the camera at a bill or a form and hear what it says, what it wants and by when | |
 | ☐ | **Routines.** "When I say good morning, read what I missed and my reminders" | |
@@ -45,20 +45,27 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | Woken by mistake | less than once a day |
 | Battery | under 3% a day |
 
-### First measurements
+### Measured so far for "Hey Bodi"
 
-On a computer, with 100 synthetic voices, before any of it is in the app. Real voices, rooms and phones will differ.
+On a computer, 26 December 2026, running the app's own listening code. Real rooms and phones will differ.
 
 | | Result |
 |---|---|
-| "Hey Bodi" heard | 380 of 400 |
-| Woken by "hey buddy" | 3 of 40, down from 37 after teaching it look-alike phrases to ignore |
-| Woken by "everybody", "Hey Siri", "Okay Google" and ordinary sentences | 0 of 320 |
-| Owner refused, when 1 stranger in 100 gets in | 17%, and 61% with noise. **Misses the target** |
+| Heard, spoken at a random moment | 384 of 400 |
+| Heard, spoken softly | 367 of 400 |
+| Heard over noise (10 dB) | 341 of 400 |
+| Woken by "hey buddy", "everybody", "Hey Siri" and other trick lines | 1 of 400 |
+| Woken by 82 minutes of other people's words and background noise | 0 |
+| Someone else's voice accepted | 1.05 in 100 |
+| The owner refused, quiet | 1.5 in 100 |
+| The owner refused, over noise (10 dB) | 11 in 100. **Misses the target**, so fingerprint, face or PIN is the way back in |
+| Work for the processor | 2% of one core when mostly quiet, 8% through constant talking |
 
-One second of speech says little about who is speaking. So the voice check can keep other people from waking Bodi by accident, but it is not a lock. Reading private things aloud and sending need something stronger.
+The phrases are 100 synthetic voices. Telling voices apart was measured on 536 real people from Google's [Speech Commands](https://arxiv.org/abs/1804.03209), each saying one short word, with recordings mostly made in one sitting, which flatters the result. Not measured yet: delay and battery on a real phone, and how often it wakes by mistake in a day.
 
-The targets are goals, to be tested with real voices before any claim is made. A voice alone can be recorded or copied, so it is never enough for paying or sending: those still need a yes, and later a fingerprint or face. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does both wake words and telling voices apart on Android, and is the starting point.
+An earlier figure here, 380 of 400, was too kind. The detector starts over after 1.6 seconds of silence and is deaf for a moment as it does, which short test clips hid. At random moments it heard 345. Bodi now runs several overlapping listeners, which closes the gap.
+
+A voice can be recorded or copied, so it only decides who gets an answer. Sending and calling still need a yes, and a locked phone gives nothing away. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does the listening.
 
 ## Version 4: beyond the phone
 

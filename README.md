@@ -12,6 +12,7 @@ Phones assume you can see them, read them, and already know how they work. Billi
 
 | Say | What happens |
 |---|---|
+| "Hey Bodi" | Wakes it, and only for your voice. Stays on the phone, and has an off switch |
 | "Is this true?" | A first impression at once, then an answer with sources |
 | "Save this video" | Bookmarked with a reminder. Bodi looks at the video and its caption, and researches it while you get on with your day |
 | "Is this a scam?" | Warning signs are spotted on the phone, and a link's website is checked for being suspiciously new |
@@ -20,6 +21,8 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
 | "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
 | "Remember my mum is Abena" | Then "message my mum" just works. Bodi keeps only what you tell it, and you can see, change or delete all of it |
+| "Read my messages" · "Call Mum" · "Answer" | Reads each message and sends your reply when you say yes. Makes, answers and ends calls |
+| "I can't see the screen" | Voice only: Bodi says everything that happens. Go through any screen with "next", "press that", "spell that" and "type…" |
 | "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
 | "Show me how to send a photo" | Points at each button and waits while *you* press it |
 | "Set a timer for 10 minutes" · "Search YouTube for jollof rice" · "Torch on" | Done at once, with no AI key |
@@ -44,6 +47,8 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 
 - Sending, paying, posting, deleting and calling always need your yes. Silence means no.
 - That check looks at the real button, not at what the model says about it, so a web page can't talk Bodi into anything.
+- On a locked phone Bodi gives nothing away. It tells the time, sets timers and reminders, and answers a ringing phone, and that is all.
+- A voice alone approves nothing. "Hey Bodi" decides who gets an answer, and sending or calling still needs a yes.
 - Passwords are never read. Banking apps are never sent to a model or operated.
 - One-time codes, card numbers and secret boxes are hidden before anything is sent, and a screen showing one is never photographed.
 - Other sound is paused while Bodi waits for a yes, so a voice in a video can't answer for you.
@@ -88,7 +93,7 @@ app/    Android. Screen access, voice, glass overlay, reminders.
 
 ## Roadmap
 
-- **Version 3, under way:** the whole phone by voice for blind people, "Hey Bodi" that answers only to its owner, sharper voices, caregiver mode, Play Store.
+- **Version 3, under way:** testing with blind people, sharper voices, caregiver mode, Play Store.
 - **Version 4, reserved:** computer, smart glasses, smartwatch, TV and smart home.
 
 The [plan](docs/PLAN.md) has every step and how it will be judged.
@@ -97,4 +102,8 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 ## Privacy
 
-There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). Notifications are read only when you ask what you missed. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+
+## Thanks
+
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and its models find "Hey Bodi" and tell voices apart. The test voices come from [Piper](https://github.com/rhasspy/piper), trained on LibriTTS-R.
