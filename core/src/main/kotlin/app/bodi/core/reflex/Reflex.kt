@@ -9,6 +9,7 @@ sealed interface Intent {
     data object Stop : Intent
     data object WhatAreYouDoing : Intent
     data object Repeat : Intent
+    data object CanYouHear : Intent
     data object CarryOn : Intent
     data object ThatWasWrong : Intent
     data object ReadScreen : Intent
@@ -59,6 +60,7 @@ sealed interface Intent {
     data class Save(val whenText: String?) : Intent
     data class Remind(val about: String, val whenText: String) : Intent
     data class CancelReminder(val about: String) : Intent
+    /** [text] is empty if they did not say what to write. */
     data class Message(val who: String, val text: String, val app: MessageApp?) : Intent
     data class CheckOn(val who: String) : Intent
     data class KeepInTouch(val who: String, val everyDays: Int) : Intent
@@ -86,6 +88,7 @@ object Reflex {
 
     private val STOP = rx("(?:stop|cancel|wait|hold on|never ?mind|quit|abort|forget (?:it|that|this|about (?:it|that))|enough|shut up|be quiet|stop (?:it|that|now|talking)|cancel (?:it|that)|don'?t do (?:it|that))")
     private val DOING = rx("(?:what are you (?:doing|up to)(?: now)?|what'?s happening|are you (?:still there|done|finished)(?: yet)?|how'?s it going|status)")
+    private val HEAR = rx("(?:(?:can|do) you )?hear me(?: now)?|are you (?:there|listening|awake)|you there|hello|hi|hey")
     private val REPEAT = rx("(?:repeat(?: that)?|say (?:that|it) again|what did you say|pardon|sorry\\??)")
     private val WRONG = rx("(?:that'?s (?:wrong|not (?:right|it|what i (?:wanted|meant|asked(?: for)?)))|that was wrong|wrong(?: one)?|you did (?:it|that) wrong|that didn'?t work)")
     private val READ = rx("(?:read (?:the |this |my )?(?:screen|page|this|it)(?: (?:to me|aloud|out loud|out))?|what(?:'?s| is) on (?:the|my|this) screen|describe (?:the|my|this) screen|where am i|what am i looking at)")
@@ -130,7 +133,7 @@ object Reflex {
     private val SLOWER = rx("(?:speak|talk|go) (?:slower|more slowly|slowly)|slow down")
     private val WATCH_ON = rx("(?:start )?(?:watch|listen|scroll)(?:ing)? (?:this |along )?with me")
     private val WATCH_OFF = rx("stop (?:watching|listening)(?: with me)?")
-    private val BACK = rx("(?:go |take me )?back|previous (?:screen|page)")
+    private val BACK = rx("(?:go |take me )?back|previous (?:screen|page)|(?:leave|exit|close|get out of) (?:this|that|the)(?: [\\p{L}']{1,20}){0,2} (?:chat|conversation|page|screen)|(?:leave|exit|close) (?:this|that|the) (?:chat|conversation|page|screen)")
     private val HOME = rx("(?:(?:go|take me) (?:to (?:the )?)?)?home(?: ?screen)?")
     private val RECENTS = rx("(?:show |open )?(?:my )?recent(?:s| apps)|switch apps?")
     private val NOTIFICATIONS = rx("(?:show |open |check )?(?:my )?notifications")
@@ -143,6 +146,7 @@ object Reflex {
     private val REMIND_TO = rx("remind me (?:to|about|that) (.+?) ($WHEN)")
     private val REMIND_WHEN = rx("remind me ($WHEN?) (?:to|about|that) (.+)")
     private val MESSAGE = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms|tell)(?: message)?(?: to)? (.{1,40}?)(?: on (whatsapp|sms))?(?:,? (?:saying|to say|that says|and say|and tell (?:him|her|them)|that)|:) (.{1,1000})")
+    private val MESSAGE_TO = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms)(?: message)?(?: to)? (?!me\\b|messages?\\b|an? |the |this\\b|that\\b|it\\b)([\\p{L}'-]+(?: [\\p{L}'-]+){0,2}?)(?: on (whatsapp|sms))?")
     private val CHECK_ON = rx("check (?:up |in )?(?:on|with) (.{1,40}?)")
     private val TOUCH = rx("(?:remind me to |help me )?(?:check (?:up |in )?(?:on|with)|keep in touch with|stay in touch with|message|call) (.{1,40}?) every (?:(\\d{1,2}|two|three|four|other) )?(day|week|month)s?")
     private val FORGET = rx("(?:stop reminding me|don'?t remind me)(?: (?:to|about))? (.{2,80})|(?:cancel|delete|remove|stop) (?:the |my )?(.{2,80}?) reminders?|(?:cancel|delete|remove|stop) (?:the |my )?reminders? (?:to|about|for) (.{2,80})")
@@ -160,7 +164,7 @@ object Reflex {
         // "Hey Bodi, can you please…" carries no meaning, but may come in several layers.
         while (true) { val t = POLITE.replaceFirst(s, ""); if (t == s || t.isEmpty()) break; s = t }
         // A message keeps its own ending: "tell Ada thank you" is about the thank you.
-        MESSAGE.matchEntire(s)?.let { m -> message(m)?.let { return it } }
+        MESSAGE.matchEntire(s)?.destructured?.let { (verb, who, on, text) -> message(verb, who, on, text)?.let { return it } }
         HEY.matchEntire(s)?.let { m -> return Intent.HeyBodi(m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase() in setOf("on", "start")) }
         // What is dictated keeps every word, "please" included.
         REPLY.matchEntire(s)?.let { m -> return Intent.Reply(m.groupValues[1].trim().ifEmpty { null }, m.groupValues[2].trim()) }
@@ -173,6 +177,7 @@ object Reflex {
             has(DOING) -> return Intent.WhatAreYouDoing
             has(CARRY_ON) -> return Intent.CarryOn
             has(REPEAT) -> return Intent.Repeat
+            has(HEAR) -> return Intent.CanYouHear
             has(WRONG) -> return Intent.ThatWasWrong
             has(READ) -> return Intent.ReadScreen
             has(CAN_DO) -> return Intent.WhatCanIDo
@@ -257,6 +262,8 @@ object Reflex {
         }
         WAY.matchEntire(s)?.let { return Intent.Directions(it.groupValues[1].trim()) }
         FIND.matchEntire(s)?.let { return Intent.Find(it.groupValues[1].trim(), if (s.startsWith("google", true)) "google" else null) }
+        // Who, but not what. They are asked for the words.
+        MESSAGE_TO.matchEntire(s)?.let { m -> message(m.groupValues[1], m.groupValues[2], m.groupValues[3], "")?.let { return it } }
         CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
         CALL.matchEntire(s)?.takeIf { !PRONOUN.matches(it.groupValues[1]) }?.let { return Intent.Call(it.groupValues[1].trim()) }
         OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }
@@ -265,8 +272,7 @@ object Reflex {
         return Intent.Task(full)
     }
 
-    private fun message(m: MatchResult): Intent? {
-        val (verb, who, on, text) = m.destructured
+    private fun message(verb: String, who: String, on: String, text: String): Intent? {
         val name = who.trim()
         // "Tell me that…" is a question, and "text my friends" needs thought.
         if (name.isEmpty() || name.equals("me", true) || PRONOUN.matches(name) || " and " in name) return null

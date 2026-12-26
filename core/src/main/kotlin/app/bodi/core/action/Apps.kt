@@ -1,5 +1,7 @@
 package app.bodi.core.action
 
+import app.bodi.core.life.Names
+
 /** The apps on this phone, ready to be found by the name someone says. Built once, because asking Android for every name is slow. */
 class Apps(installed: List<Pair<String, String>>) {
     private class App(val name: String, val id: String)
@@ -30,23 +32,13 @@ class Apps(installed: List<Pair<String, String>>) {
     /** Speech recognition writes "what's up" for WhatsApp. One clear winner is needed, or nothing opens. */
     private fun soundsLike(w: String): String? {
         val allowed = when { w.length >= 7 -> 2; w.length >= 5 -> 1; else -> return null }
-        val near = apps.map { it to distance(w, it.name) }.filter { it.second <= allowed }
+        val near = apps.map { it to Names.distance(w, it.name) }.filter { it.second <= allowed }
         val best = near.minOfOrNull { it.second } ?: return null
         return near.filter { it.second == best }.distinctBy { it.first.id }.singleOrNull()?.first?.id
     }
 
     companion object {
         private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
-
-        private fun distance(a: String, b: String): Int {
-            var row = IntArray(b.length + 1) { it }
-            for (i in 1..a.length) {
-                val next = IntArray(b.length + 1).also { it[0] = i }
-                for (j in 1..b.length) next[j] = minOf(next[j - 1] + 1, row[j] + 1, row[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
-                row = next
-            }
-            return row[b.length]
-        }
 
         private val BROWSERS = setOf("com.android.chrome", "com.sec.android.app.sbrowser", "org.mozilla.firefox", "com.opera.browser", "com.opera.mini.native", "com.microsoft.emmx", "com.brave.browser")
         private val TEXTS = setOf("com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms")

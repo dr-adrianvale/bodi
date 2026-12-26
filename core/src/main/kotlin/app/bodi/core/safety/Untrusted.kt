@@ -5,7 +5,7 @@ package app.bodi.core.safety
  * tags, and this stops it from closing those tags early to pose as the user.
  */
 object Untrusted {
-    private val TAG = Regex("<(?=\\s*/?\\s*(?:user|screen|captured_screen|heard|notes)\\b)", RegexOption.IGNORE_CASE)
+    private val TAG = Regex("<(?=\\s*/?\\s*(?:user|screen|captured_screen|heard|notes|app)\\b)", RegexOption.IGNORE_CASE)
 
     fun fence(text: String) = text.replace(TAG, "‹")
 }
