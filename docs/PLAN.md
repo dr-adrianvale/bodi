@@ -24,7 +24,8 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | ✅ | **More without an AI key.** Any installed app by name, even misheard, search inside well-known apps, directions, timers, alarms, torch, volume, battery, time | Works with no key set |
 | ✅ | **Several things at once.** Fact checks and saved videos carry on while Bodi does the next thing you ask | A check finishes while another app is opened |
 | ☐ | **Quicker with small models.** Less thinking and shorter history are done. Acting on the first step while the rest is still being written is next | First action under 1.5 s, measured with a small Gemini model |
-| ☐ | **A home inside Bodi.** Saved videos with their verdicts, reminders, history, people, settings | Everything Bodi knows can be seen, corrected and deleted |
+| ✅ | **A home inside Bodi.** Saved videos with their verdicts, reminders, history, memory, people, settings | Everything Bodi knows can be seen, corrected and deleted |
+| ✅ | **Memory.** "Remember my mum is Abena", then "message my mum". Kept on the phone, refuses secrets, and the AI can only add to it with a yes | Seen, changed and deleted in the app or by voice |
 | ☐ | **The whole phone by voice, for blind people.** Calls, reading and answering messages, moving through any screen, never a step that needs sight | Ten everyday tasks finished with the screen covered, by blind testers |
 | ☐ | **"Hey Bodi", for one voice only.** Woken by the owner, deaf to everyone else. If it keeps failing, fingerprint or face unlock, then record the voice again. Everything stays on the phone | The targets below |
 | ☐ | **Sharper voice and better listening.** More natural voices, noisy rooms, accents, more languages | Chosen by listeners in a blind comparison |
@@ -44,7 +45,20 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | Woken by mistake | less than once a day |
 | Battery | under 3% a day |
 
-These are goals, to be tested with real voices before any claim is made. A voice alone can be recorded or copied, so it is never enough for paying or sending: those still need a yes, and later a fingerprint or face. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does both wake words and telling voices apart on Android, and is the starting point.
+### First measurements
+
+On a computer, with 100 synthetic voices, before any of it is in the app. Real voices, rooms and phones will differ.
+
+| | Result |
+|---|---|
+| "Hey Bodi" heard | 380 of 400 |
+| Woken by "hey buddy" | 3 of 40, down from 37 after teaching it look-alike phrases to ignore |
+| Woken by "everybody", "Hey Siri", "Okay Google" and ordinary sentences | 0 of 320 |
+| Owner refused, when 1 stranger in 100 gets in | 17%, and 61% with noise. **Misses the target** |
+
+One second of speech says little about who is speaking. So the voice check can keep other people from waking Bodi by accident, but it is not a lock. Reading private things aloud and sending need something stronger.
+
+The targets are goals, to be tested with real voices before any claim is made. A voice alone can be recorded or copied, so it is never enough for paying or sending: those still need a yes, and later a fingerprint or face. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does both wake words and telling voices apart on Android, and is the starting point.
 
 ## Version 4: beyond the phone
 

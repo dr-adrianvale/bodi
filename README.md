@@ -19,6 +19,7 @@ Phones assume you can see them, read them, and already know how they work. Billi
 | "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
 | "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
+| "Remember my mum is Abena" | Then "message my mum" just works. Bodi keeps only what you tell it, and you can see, change or delete all of it |
 | "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
 | "Show me how to send a photo" | Points at each button and waits while *you* press it |
 | "Set a timer for 10 minutes" · "Search YouTube for jollof rice" · "Torch on" | Done at once, with no AI key |
@@ -87,7 +88,7 @@ app/    Android. Screen access, voice, glass overlay, reminders.
 
 ## Roadmap
 
-- **Version 3, under way:** the whole phone by voice for blind people, "Hey Bodi" that answers only to its owner, a home inside the app, several things at once, sharper voices, caregiver mode, Play Store.
+- **Version 3, under way:** the whole phone by voice for blind people, "Hey Bodi" that answers only to its owner, sharper voices, caregiver mode, Play Store.
 - **Version 4, reserved:** computer, smart glasses, smartwatch, TV and smart home.
 
 The [plan](docs/PLAN.md) has every step and how it will be judged.
@@ -96,4 +97,4 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 ## Privacy
 
-There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). Notifications are read only when you ask what you missed. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. Your AI key is encrypted on the phone and sent only to the service it belongs to. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). Notifications are read only when you ask what you missed. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.

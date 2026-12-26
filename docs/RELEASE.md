@@ -1,8 +1,10 @@
-Bodi 0.5.0 is an early test version for Android 10 and newer.
+Bodi 0.6.0 is an early test version for Android 10 and newer.
 
 **Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it.
 
 **New**
+- Bodi remembers what you tell it: "remember my mum is Abena", then "message my mum". See, change or delete it under Memory
+- A home inside the app: Today, Saved, Memory and Settings, with a list of what you've asked that you can switch off
 - Apps open before you finish the sentence
 - Much more works without an AI key: any installed app, even when your phone mishears its name, timers, alarms, torch, volume, battery, directions, and "search YouTube for…"
 - If an app isn't on your phone, Bodi offers to find it in the Play Store
