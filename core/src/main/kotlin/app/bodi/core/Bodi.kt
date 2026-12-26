@@ -20,9 +20,12 @@ import app.bodi.core.claims.Lookup
 import app.bodi.core.claims.Moment
 import app.bodi.core.claims.Moments
 import app.bodi.core.claims.ScamSigns
+import app.bodi.core.life.Event
+import app.bodi.core.life.Fact
 import app.bodi.core.life.Friend
 import app.bodi.core.life.How
 import app.bodi.core.life.LifeStore
+import app.bodi.core.life.Memory
 import app.bodi.core.life.Reminder
 import app.bodi.core.life.Saved
 import app.bodi.core.life.Speed
@@ -151,6 +154,7 @@ class Bodi(
     @Volatile private var pending: Pending? = null
     @Volatile private var doing = ""
     @Volatile private var lastSaid = ""
+    @Volatile private var answers = 0
     @Volatile private var waited = false
     @Volatile private var replayed = false
 
@@ -264,8 +268,10 @@ class Bodi(
             is Intent.Volume -> { body.device(Device.Volume(intent.up)); return }
             is Intent.Timer -> return say(if (body.device(Device.Timer(intent.seconds))) "Timer set for ${length(intent.seconds)}." else NO_CLOCK)
             is Intent.Alarm -> return alarm(intent.whenText)
-            is Intent.FactCheck -> return think { factCheck(intent.claim) }
-            is Intent.Save -> return think { save(intent.whenText) }
+            is Intent.FactCheck -> return think(said) { factCheck(intent.claim) }
+            is Intent.Save -> return think(said) { save(intent.whenText) }
+            Intent.WhatDoYouRemember -> return say(remembered())
+            is Intent.Remember -> return say(if (Memory.isSecret(intent.fact)) NO_SECRETS else { remember(intent.fact); "Okay, I'll remember that ${Memory.toYou(intent.fact)}." })
             Intent.HowFast -> return say(Speed.spoken(store.life.timings))
             else -> Unit
         }
@@ -274,12 +280,13 @@ class Bodi(
     }
 
     /** Runs beside everything else. New requests don't stop it; "stop" does. */
-    private fun think(what: suspend () -> Unit) {
+    private fun think(said: String, what: suspend () -> Unit) {
         thoughts.removeAll { !it.isActive }
         while (thoughts.size >= THOUGHTS) thoughts.removeAt(0).cancel()
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
-            try { what() } catch (e: CancellationException) { throw e } catch (e: LlmException) { say(e.spoken) } catch (_: Exception) { say("Something went wrong with that check.") } finally {
+            val before = answers
+            try { what(); log(said, before) } catch (e: CancellationException) { throw e } catch (e: LlmException) { say(e.spoken) } catch (_: Exception) { say("Something went wrong with that check.") } finally {
                 thoughts.remove(job)
                 if (!busy) { doing = ""; body.status(null) }
             }
@@ -303,11 +310,13 @@ class Bodi(
     private fun start(said: String, intent: Intent) {
         task?.cancel()
         val asked = clock()
+        val before = answers
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 phone.firstMove = null; waited = false; replayed = false
                 handle(said, intent)
+                if (intent !is Intent.Press && intent !is Intent.Scroll) log(said, before)
                 time(asked, if (intent !is Intent.Task) How.REFLEX else if (replayed) How.LEARNED else How.NEW)
             } catch (e: CancellationException) {
                 throw e
@@ -322,6 +331,13 @@ class Bodi(
         }
         task = job
         job.start()
+    }
+
+    /** Nothing was said since [before] if the result simply appeared on screen. */
+    private fun log(said: String, before: Int) {
+        if (!store.life.keepHistory) return
+        val e = Event(store.newId(clock()), clock(), Redactor.redact(said).take(300), if (answers == before) "" else Redactor.redact(lastSaid).take(300))
+        store.update { it.copy(history = (listOf(e) + it.history).take(HISTORY)) }
     }
 
     private fun time(asked: Long, how: How) {
@@ -340,7 +356,10 @@ class Bodi(
             is Intent.Scroll -> if (!phone.scroll(null, phone.screen(), intent.direction)) say("It won't move any further.")
             is Intent.OpenApp -> if (open(intent.name)) say("${intent.name}.") else missing(said, intent.name)
             is Intent.Find -> find(said, intent)
-            is Intent.Directions -> if (phone.isApp(intent.to)) handle(said, Intent.OpenApp(intent.to)) else if (!phone.openUrl(Places.directions(intent.to))) say("I couldn't open a map on this phone.")
+            is Intent.Recall -> Memory.find(store.life.facts, intent.question).singleOrNull()?.let { say("${Memory.toYou(it.text).replaceFirstChar(Char::uppercase)}.") } ?: work(said)
+            is Intent.Forget -> forget(intent.about)
+            Intent.ForgetEverything -> forgetEverything()
+            is Intent.Directions -> if (phone.isApp(intent.to)) handle(said, Intent.OpenApp(intent.to)) else say(if (phone.openUrl(Places.directions(intent.to))) "Here's the way to ${intent.to}." else "I couldn't open a map on this phone.")
             is Intent.TapOn -> tapOn(said, intent.words)
             is Intent.Message -> message(said, intent.who, intent.text, intent.app)
             is Intent.CheckOn -> checkOn(said, intent.who)
@@ -363,7 +382,8 @@ class Bodi(
         // With no place named, they may mean the app in front of them, which takes a model to work out.
         // Pressing play on the right result does too.
         if ((i.where == null || i.play) && llm() != null) return work(said)
-        if (!phone.openUrl(Places.search(i.what, i.where ?: "google") ?: return work(said))) say("I couldn't open that.")
+        val page = Places.search(i.what, i.where ?: "google") ?: return work(said)
+        say(if (phone.openUrl(page)) "Here's ${i.what}." else "I couldn't open that.")
     }
 
     private suspend fun tapOn(said: String, words: String) {
@@ -386,13 +406,13 @@ class Bodi(
 
         val brain = llm() ?: return say(NO_KEY)
         val hands = if (coach) CoachPhone(phone, body) else phone
-        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer)
+        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer, notebook = ::offer)
         agent = a
         streamed.setLength(0)
-        val out = a.run(request, done, coach, context)
+        val out = a.run(request, done, coach, listOf(Memory.brief(store.life.facts), context).filter { it.isNotBlank() }.joinToString("\n\n"))
         body.speak("", more = true)
         // A finished answer was already spoken as it streamed in.
-        if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.trimEnd().endsWith(out.spoken)) lastSaid = out.spoken else say(out.spoken)
+        if (out.ending == Ending.DONE && out.spoken.isNotBlank() && streamed.trimEnd().endsWith(out.spoken)) { lastSaid = out.spoken; answers++ } else say(out.spoken)
         if (!coach && done.isEmpty()) routes.learn(request, out, phone.screen().packageName)
     }
 
@@ -521,7 +541,19 @@ class Bodi(
         message("$said $name", name, if (YOU_CHOOSE.containsMatchIn(text)) "Hey $first, just checking in. How are you doing?" else text, null)
     }
 
+    /** "My mum" is whoever they said she is. If they never did, they are asked once. */
     private suspend fun choose(who: String): Contact? {
+        val known = Memory.person(store.life.facts, who)
+        val mine = who.startsWith("my ", true)
+        if (known == null && mine && body.contacts(who.drop(3)).isEmpty()) {
+            val name = human.ask("Who is ${Memory.toYou(who)}? Say the name in your contacts.")?.trim()?.trimEnd('.') ?: return null.also { say("Okay, another time.") }
+            if (Reflex.understand(name) == Intent.Stop) return null.also { say("Okay.") }
+            return pick(name)?.also { remember("$who is ${it.name}") }
+        }
+        return pick(known ?: if (mine) who.drop(3) else who)
+    }
+
+    private suspend fun pick(who: String): Contact? {
         val found = body.contacts(who).distinctBy { c -> c.number.filter { it.isDigit() }.takeLast(9) }
         if (found.isEmpty()) { say("I can't find $who in your contacts."); return null }
         found.singleOrNull()?.let { return it }
@@ -548,6 +580,43 @@ class Bodi(
             due.isEmpty() -> "You're all caught up."
             else -> "It's been a while since you spoke to ${due.take(3).joinToString(", ") { it.name }}. Say check on ${due[0].name}, and I'll help."
         }
+    }
+
+    // ---- Memory ------------------------------------------------------------------------
+
+    private fun remember(fact: String) {
+        val text = fact.trim().trimEnd('.').replaceFirstChar(Char::uppercase).take(300)
+        store.update { it.copy(facts = Memory.add(it.facts, Fact(store.newId(clock()), clock(), text))) }
+    }
+
+    /** The model may suggest something to remember, but a web page could have put it up to that. So the user decides. */
+    private suspend fun offer(fact: String): String = when {
+        fact.isBlank() -> "Say what to remember."
+        Memory.isSecret(fact) -> "Not saved. Passwords, codes and card numbers are never remembered."
+        !human.approve("Shall I remember that ${Memory.toYou(fact.take(300))}?", null) -> "They said no. Don't offer it again."
+        else -> { remember(fact); "Remembered." }
+    }
+
+    private fun remembered(): String {
+        val facts = store.life.facts
+        if (facts.isEmpty()) return "Nothing about you yet. Say, remember that my mum is Abena, and then you can say, message my mum."
+        val rest = facts.size - 5
+        return "${facts.take(5).joinToString(". ") { Memory.toYou(it.text).replaceFirstChar(Char::uppercase) }}." + if (rest > 0) " And $rest more, which you can see in my app." else ""
+    }
+
+    private fun forget(about: String) {
+        val found = Memory.find(store.life.facts, about)
+        when (found.size) {
+            0 -> say("I don't remember anything about ${Memory.toYou(about)}.")
+            1 -> { store.update { l -> l.copy(facts = l.facts - found[0]) }; say("Okay, I've forgotten that ${Memory.toYou(found[0].text)}.") }
+            else -> say("I remember ${found.size} things like that: ${found.take(4).joinToString("; ") { Memory.toYou(it.text) }}. Which one should I forget?")
+        }
+    }
+
+    private suspend fun forgetEverything() {
+        if (!human.approve("Forget everything you've told me, and the list of what you've asked? Your saved videos and reminders stay.", null)) return say("Okay, I'll keep it.")
+        store.update { it.copy(facts = emptyList(), history = emptyList(), routes = emptyList()) }
+        say("Done. I've forgotten it all.")
     }
 
     // ---- Reminders ---------------------------------------------------------------------
@@ -597,8 +666,8 @@ class Bodi(
     }
 
     /** Follows on from what is being said, rather than cutting it off. */
-    private fun add(text: String) { lastSaid = text; body.speak("\n\n$text", more = true); body.speak("", more = true) }
-    private fun say(text: String) { lastSaid = text; body.speak(text) }
+    private fun add(text: String) { lastSaid = text; answers++; body.speak("\n\n$text", more = true); body.speak("", more = true) }
+    private fun say(text: String) { lastSaid = text; answers++; body.speak(text) }
 
     companion object {
         private val YES = Regex("^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go ahead|do it|send(?: it)?|confirm(?:ed)?|please do|correct|absolutely|s[ií]|oui|ja|sim)(?:[ ,]+(?:please|bodi|go ahead|do it|send it|sure))*$", RegexOption.IGNORE_CASE)
@@ -610,6 +679,8 @@ class Bodi(
         private val URL = Regex("https?://[^\\s\"<>]+")
         private val FILLER = setOf("the", "and", "about", "for", "take", "that", "this")
         private const val PICTURES = 3
+        private const val HISTORY = 100
+        private const val NO_SECRETS = "I don't keep passwords, codes or card numbers. A password manager is the safe place for those."
         /** Enough to ask about two or three videos in a row without running down the battery. */
         private const val THOUGHTS = 3
         private const val WARM_MS = 60_000L

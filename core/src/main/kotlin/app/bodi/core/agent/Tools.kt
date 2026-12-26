@@ -49,7 +49,11 @@ object Tools {
         "remind", "Set a reminder.",
         schema("""{"type":"object","additionalProperties":false,"required":["about","when"],"properties":{"about":{"type":"string"},"when":{"type":"string","description":"In the user's words, for example: tomorrow at 9am, or every day at 8pm"}}}"""),
     )
-    val ALL = listOf(ACT, LOOK, ASK, REMIND)
+    val REMEMBER = ToolSpec(
+        "remember", "Offer to remember one lasting thing the user told you about themselves, their people or how they like things done. They are asked first. Never anything read on screen, and never passwords, codes or card numbers.",
+        schema("""{"type":"object","additionalProperties":false,"required":["fact"],"properties":{"fact":{"type":"string","description":"One short sentence as they would say it, for example: My sister is Esi Boateng"}}}"""),
+    )
+    val ALL = listOf(ACT, LOOK, ASK, REMIND, REMEMBER)
 
     class BadInput(message: String) : Exception(message)
 

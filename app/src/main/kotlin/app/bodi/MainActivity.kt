@@ -24,34 +24,42 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +80,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.bodi.core.claims.Ruling
+import app.bodi.core.life.Fact
 import app.bodi.core.life.Life
+import app.bodi.core.life.Memory
 import app.bodi.core.life.Saved
 import app.bodi.core.life.Speed
 import app.bodi.core.llm.Provider
@@ -80,6 +90,7 @@ import kotlinx.coroutines.launch
 
 private val Ink = Color(0xFF0A0B10)
 private val Soft = Color(0xB3FFFFFF)
+private val Faint = Color(0x99FFFFFF)
 private val Accent = Color(0xFF9DB2FF)
 
 class MainActivity : ComponentActivity() {
@@ -102,64 +113,161 @@ class MainActivity : ComponentActivity() {
 
     private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
+    private enum class Page(val title: String) { TODAY("Today"), SAVED("Saved"), MEMORY("Memory"), SETTINGS("Settings") }
+
     @Composable
     private fun Home() {
         val app = App.of(this)
         var life by remember { mutableStateOf(app.store.life) }
         DisposableEffect(Unit) { val off = app.store.onChange { l: Life -> runOnUiThread { life = l } }; onDispose(off) }
+        var page by rememberSaveable { mutableStateOf(Page.TODAY) }
         var explain by remember { mutableStateOf(false) }
         var brain by remember { mutableStateOf(false) }
         var voices by remember { mutableStateOf(false) }
         refresh // Read so returning from Android's settings redraws the checklist.
 
-        val on = BodiService.running != null
-        val mic = has(Manifest.permission.RECORD_AUDIO)
-        val people = has(Manifest.permission.READ_CONTACTS)
-        val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
-
-        val onTime = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-
+        val inset = WindowInsets.safeDrawing.asPaddingValues()
         Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF252B57), Ink), Offset(300f, 100f), 1500f))) {
-            val inset = WindowInsets.safeDrawing.asPaddingValues()
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, inset.calculateTopPadding() + 28.dp, 20.dp, inset.calculateBottomPadding() + 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                item { Hero(on && mic) }
-                if (!(on && mic && people && notes && onTime && app.settings.ready)) item {
-                    Glass {
-                        Heading("Set up")
-                        Todo("Hear you", "Microphone", mic) { ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
-                        Todo("See and use the screen", "Accessibility service", on) { explain = true }
-                        Todo("Think", "Connect Claude or another AI", app.settings.ready) { brain = true }
-                        Todo("Find people to message", "Contacts", people) { ask.launch(arrayOf(Manifest.permission.READ_CONTACTS)) }
-                        Todo("Remind you", "Notifications", notes) { if (Build.VERSION.SDK_INT >= 33) ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
-                        Todo("Remind you on time", "Alarms and reminders", onTime) { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }
-                    }
-                }
-                item { Glass { Heading("Just say"); TRY.forEach { Text(it, Modifier.padding(vertical = 5.dp), color = Soft, fontSize = 17.sp) } } }
-                if (life.saved.isNotEmpty()) item { Heading("Saved", Modifier.padding(top = 12.dp)) }
-                items(life.saved, key = { it.id }) { s -> SavedCard(s) { app.store.update { l -> l.copy(saved = l.saved.filterNot { it.id == s.id }, reminders = l.reminders.filterNot { it.savedId == s.id }) } } }
-                if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(20).forEach { r ->
-                    val time = android.text.format.DateUtils.getRelativeDateTimeString(this@MainActivity, r.at, 60_000, 172_800_000, 0).toString()
-                    Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }
-                } } }
-                if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { f -> Line(f.name, if (f.everyDays == 1) "every day" else "every ${f.everyDays} days") { app.store.update { l -> l.copy(friends = l.friends - f) } } } } }
-                val paces = Speed.summary(life.timings)
-                if (paces.isNotEmpty()) item {
-                    Glass {
-                        Heading("Speed on this phone")
-                        paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Color.White, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
-                    }
-                }
-                item {
-                    Row {
-                        TextButton({ brain = true }) { Text("AI settings", color = Accent, fontSize = 16.sp) }
-                        if (on) TextButton({ voices = true }) { Text("Bodi's voice", color = Accent, fontSize = 16.sp) }
+            key(page) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, inset.calculateTopPadding() + 28.dp, 20.dp, inset.calculateBottomPadding() + 108.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (page != Page.TODAY) item { Text(page.title, Modifier.semantics { heading() }, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, color = Color.White) }
+                    when (page) {
+                        Page.TODAY -> today(app, life, { explain = true }, { brain = true })
+                        Page.SAVED -> saved(app, life)
+                        Page.MEMORY -> memory(app, life)
+                        Page.SETTINGS -> settings(app, life, { brain = true }, { voices = true })
                     }
                 }
             }
+            Tabs(page, Modifier.align(Alignment.BottomCenter).padding(bottom = inset.calculateBottomPadding() + 16.dp)) { page = it }
         }
         if (explain) Explain { yes -> explain = false; if (yes) startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) }
         if (voices) VoicePicker { voices = false }
         if (brain) Brain(app) { brain = false; refresh++ }
+    }
+
+    private fun LazyListScope.today(app: App, life: Life, explain: () -> Unit, brain: () -> Unit) {
+        val on = BodiService.running != null
+        val mic = has(Manifest.permission.RECORD_AUDIO)
+        val people = has(Manifest.permission.READ_CONTACTS)
+        val notes = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS)
+        val onTime = Build.VERSION.SDK_INT < 31 || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        item { Hero(on && mic) }
+        if (!(on && mic && people && notes && onTime && app.settings.ready)) item {
+            Glass {
+                Heading("Set up")
+                Todo("Hear you", "Microphone", mic) { ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
+                Todo("See and use the screen", "Accessibility service", on, explain)
+                Todo("Think", "Connect Claude or another AI", app.settings.ready, brain)
+                Todo("Find people to message", "Contacts", people) { ask.launch(arrayOf(Manifest.permission.READ_CONTACTS)) }
+                Todo("Remind you", "Notifications", notes) { if (Build.VERSION.SDK_INT >= 33) ask.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
+                Todo("Remind you on time", "Alarms and reminders", onTime) { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }
+            }
+        }
+        if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(20).forEach { r ->
+            val time = android.text.format.DateUtils.getRelativeDateTimeString(this@MainActivity, r.at, 60_000, 172_800_000, 0).toString()
+            Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }
+        } } }
+        if (life.friends.isNotEmpty()) item { Glass { Heading("Keeping in touch"); life.friends.forEach { f -> Line(f.name, if (f.everyDays == 1) "every day" else "every ${f.everyDays} days") { app.store.update { l -> l.copy(friends = l.friends - f) } } } } }
+        item { Glass { Heading("Just say"); TRY.forEach { Text(it, Modifier.padding(vertical = 5.dp), color = Soft, fontSize = 17.sp) } } }
+    }
+
+    private fun LazyListScope.saved(app: App, life: Life) {
+        if (life.saved.isEmpty()) item { Glass { Text("Nothing yet. When you see a video or a post worth keeping, say “save this”. Bodi looks into it and tells you if it holds up.", color = Soft, fontSize = 17.sp, lineHeight = 25.sp) } }
+        items(life.saved, key = { it.id }) { s -> SavedCard(s) { app.store.update { l -> l.copy(saved = l.saved.filterNot { it.id == s.id }, reminders = l.reminders.filterNot { it.savedId == s.id }) } } }
+    }
+
+    private fun LazyListScope.memory(app: App, life: Life) {
+        item { Remembered(app, life.facts) }
+        item {
+            Glass {
+                Heading("What you've asked")
+                Row(Modifier.fillMaxWidth().toggleable(life.keepHistory, role = Role.Switch) { yes -> app.store.update { it.copy(keepHistory = yes) } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Keep this list", Modifier.weight(1f), color = Color.White, fontSize = 17.sp)
+                    Switch(life.keepHistory, null)
+                }
+                if (life.history.isEmpty()) Text("Nothing yet.", color = Soft, fontSize = 16.sp)
+                else TextButton({ app.store.update { it.copy(history = emptyList()) } }) { Text("Clear the list", color = Accent, fontSize = 16.sp) }
+            }
+        }
+        items(life.history, key = { it.id }) { e ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics(mergeDescendants = true) {}) {
+                Text(e.asked, color = Color.White, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (e.answer.isNotBlank()) Text(e.answer, color = Soft, fontSize = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(android.text.format.DateUtils.getRelativeTimeSpanString(e.at).toString(), color = Faint, fontSize = 13.sp)
+            }
+        }
+    }
+
+    @Composable
+    private fun Remembered(app: App, facts: List<Fact>) = Glass {
+        var editing by remember { mutableStateOf<Fact?>(null) }
+        Heading("What Bodi remembers")
+        Text("Only what you tell it, kept on this phone. When you ask for something that needs thinking, it goes along to your AI service.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+        if (facts.isEmpty()) Text("Try: “Remember my mum is Abena.” Then: “Message my mum.”", Modifier.padding(vertical = 6.dp), color = Color.White, fontSize = 17.sp, lineHeight = 25.sp)
+        facts.forEach { f ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(f.text, Modifier.weight(1f).padding(vertical = 8.dp), color = Color.White, fontSize = 17.sp)
+                TextButton({ editing = f }, Modifier.semantics { contentDescription = "Change ${f.text}" }) { Text("Change", color = Soft) }
+            }
+        }
+        TextButton({ editing = Fact(0, 0, "") }) { Text("Add something", color = Accent, fontSize = 16.sp) }
+        editing?.let { FactEditor(app, it) { editing = null } }
+    }
+
+    @Composable
+    private fun FactEditor(app: App, fact: Fact, done: () -> Unit) {
+        var text by remember { mutableStateOf(fact.text) }
+        val secret = Memory.isSecret(text)
+        fun without(l: Life) = l.facts.filterNot { it.id == fact.id }
+        AlertDialog(
+            onDismissRequest = done, title = { Text(if (fact.id == 0L) "Remember something" else "Change this") },
+            confirmButton = {
+                TextButton({
+                    val now = System.currentTimeMillis()
+                    val changed = Fact(if (fact.id == 0L) app.store.newId(now) else fact.id, now, text.trim().take(300))
+                    app.store.update { it.copy(facts = Memory.add(without(it), changed)) }; done()
+                }, enabled = text.isNotBlank() && !secret) { Text("Save") }
+            },
+            dismissButton = { if (fact.id == 0L) TextButton(done) { Text("Cancel") } else TextButton({ app.store.update { it.copy(facts = without(it)) }; done() }) { Text("Forget it") } },
+            text = {
+                Column {
+                    OutlinedTextField(text, { text = it }, label = { Text("In your own words") }, placeholder = { Text("My mum is Abena") })
+                    if (secret) Text("Bodi doesn't keep passwords, codes or card numbers.", Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, color = Color(0xFFFFB4A9))
+                }
+            },
+        )
+    }
+
+    private fun LazyListScope.settings(app: App, life: Life, brain: () -> Unit, voices: () -> Unit) {
+        item {
+            Glass {
+                Choice("Bodi's brain", if (app.settings.ready) "${app.settings.provider.title}, key saved on this phone" else "Not connected yet", brain)
+                Choice("Bodi's voice", if (BodiService.running != null) "Pick the one you like" else "Turn Bodi on first", voices, enabled = BodiService.running != null)
+                Choice("Accessibility", "Turn Bodi on or off", { startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            }
+        }
+        val paces = Speed.summary(life.timings)
+        if (paces.isNotEmpty()) item {
+            Glass {
+                Heading("Speed on this phone")
+                paces.forEach { p -> Column(Modifier.padding(vertical = 6.dp)) { Text(p.how.title, color = Color.White, fontSize = 17.sp); Text("Starts in ${Speed.say(p.firstMoveMs)}, done in ${Speed.say(p.totalMs)}. Usual of ${p.times}.", color = Soft, fontSize = 15.sp) } }
+            }
+        }
+        item { Text("Bodi ${packageManager.getPackageInfo(packageName, 0).versionName}. There is no Bodi server: what it knows stays on this phone, apart from what you ask your AI service.", Modifier.padding(horizontal = 20.dp), color = Faint, fontSize = 14.sp, lineHeight = 20.sp) }
+    }
+
+    @Composable
+    private fun Tabs(now: Page, modifier: Modifier, go: (Page) -> Unit) = Row(
+        modifier.clip(CircleShape).background(Color(0xF0222738)).border(1.dp, Color(0x33FFFFFF), CircleShape).padding(5.dp).selectableGroup(),
+    ) {
+        Page.entries.forEach { p ->
+            Text(
+                p.title,
+                Modifier.clip(CircleShape).background(if (p == now) Color(0x2EFFFFFF) else Color.Transparent).selectable(p == now, role = Role.Tab) { go(p) }.heightIn(min = 48.dp).padding(horizontal = 13.dp).wrapContentHeight(),
+                color = if (p == now) Color.White else Soft, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            )
+        }
     }
 
     @Composable
@@ -292,7 +400,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private companion object {
-        val TRY = listOf("“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Message Ada saying I'm on my way.”", "“Check on Mum every week.”", "“Read the screen.”", "“Show me how to send a photo.”")
+        val TRY = listOf("“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Message Ada saying I'm on my way.”", "“Check on Mum every week.”", "“Read the screen.”", "“Remember my mum is Abena.”", "“Show me how to send a photo.”")
     }
 }
 
@@ -322,3 +430,8 @@ private fun Todo(title: String, detail: String, done: Boolean, act: () -> Unit) 
     Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }
     Text(if (done) "On" else "Turn on", if (done) Modifier else Modifier.clip(CircleShape).background(Color.White).padding(14.dp, 7.dp), color = if (done) Color(0xFF7BE0A5) else Ink, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 }
+
+@Composable
+private fun Choice(title: String, detail: String, act: () -> Unit, enabled: Boolean = true) = Column(
+    Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = enabled, role = Role.Button, onClick = act).padding(vertical = 8.dp),
+) { Text(title, color = if (enabled) Color.White else Faint, fontSize = 17.sp); Text(detail, color = Soft, fontSize = 15.sp) }

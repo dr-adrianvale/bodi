@@ -69,6 +69,18 @@ class PhoneTest {
         ask("open snapchat"); waitFor("the offer") { "can't find snapchat" in card() }; photo("missing"); press("No")
     }
 
+    @Test fun whatItRemembersCanBeSeenChangedAndForgotten() {
+        ask("remember my mum is Abena Mensah"); waitFor("the answer") { "your mum is Abena Mensah" in card() }
+        ask("who is my mum"); waitFor("the answer") { "Your mum is Abena Mensah." in card() }
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitFor("the app") { "Just say" in appText() || "Set up" in appText() }; press("Memory")
+        waitFor("what it remembers") { "My mum is Abena Mensah" in appText() }; SystemClock.sleep(600); photo("memory")
+        press("Settings"); waitFor("the settings") { "Bodi's brain" in appText() }; SystemClock.sleep(400); photo("settings")
+        press("Saved"); waitFor("the saved page") { "save this" in appText() }; press("Memory")
+        waitFor("the fact") { "My mum is Abena Mensah" in appText() }; press("Change My mum is Abena Mensah"); press("Forget it")
+        waitFor("it to be gone") { App.of(context).store.life.facts.isEmpty() && "My mum is Abena Mensah" !in appText() }
+    }
+
     @Test fun theOverlayIsSeeThrough() {
         ask("open settings"); waitFor("Settings") { front().contains("settings") }; SystemClock.sleep(1500)
         ask("help"); waitFor("the card") { "read the screen" in card() }
@@ -191,9 +203,11 @@ class PhoneTest {
     private fun press(words: String) {
         // A card can show its words a moment before its buttons can be found.
         waitFor("the button $words", 5_000) {
-            var n = nodes().firstOrNull { it.text?.toString() == words || it.contentDescription?.toString() == words }
-            while (n != null && !n.isClickable) n = n.parent
-            n?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            val found = nodes().filter { it.refresh() && (it.text?.toString() == words || it.contentDescription?.toString() == words) }
+            found.any { f ->
+                val up = generateSequence(f) { it.parent }.toList()
+                (up.firstOrNull { it.isClickable }?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true).also { if (!it) Log.i(TAG, "can't press $words: " + up.joinToString(" < ") { n -> "${n.className} clickable=${n.isClickable}" }) }
+            }
         }
     }
 
@@ -202,6 +216,8 @@ class PhoneTest {
         while (!runCatching(ready).getOrDefault(false)) {
             if (SystemClock.uptimeMillis() > end) { photo("failed-" + what.filter { it.isLetter() }); throw AssertionError("Waited for $what. In front: ${front()}. Card: ${card()}. Screen: ${appText().take(500)}") }
             SystemClock.sleep(25)
+            // Android 11 can go on giving a test the screen as it was. Setting this again makes it look afresh.
+            ui.serviceInfo = ui.serviceInfo
         }
     }
 

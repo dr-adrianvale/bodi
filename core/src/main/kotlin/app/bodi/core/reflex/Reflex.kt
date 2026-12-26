@@ -18,6 +18,12 @@ sealed interface Intent {
     data object Help : Intent
     data object WhatDidIMiss : Intent
     data object HowFast : Intent
+    data class Remember(val fact: String) : Intent
+    data object WhatDoYouRemember : Intent
+    data class Forget(val about: String) : Intent
+    data object ForgetEverything : Intent
+    /** A question whose answer they may have told Bodi before. */
+    data class Recall(val question: String) : Intent
     data object WhatTime : Intent
     data object Battery : Intent
     data class Torch(val on: Boolean) : Intent
@@ -63,7 +69,7 @@ object Reflex {
     private const val WHEN = "(?:in|at|on|by|tomorrow|tonight|today|next|this|later|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\\b.*"
     private const val THIS = "(?:this|that|it|this one|(?:this|that) (?:video|post|page|clip|reel|tiktok|article|story|one))"
 
-    private val STOP = rx("(?:stop|cancel|wait|hold on|never ?mind|quit|abort|enough|shut up|be quiet|stop (?:it|that|now|talking)|cancel (?:it|that)|don'?t do (?:it|that))")
+    private val STOP = rx("(?:stop|cancel|wait|hold on|never ?mind|quit|abort|forget (?:it|that|this|about (?:it|that))|enough|shut up|be quiet|stop (?:it|that|now|talking)|cancel (?:it|that)|don'?t do (?:it|that))")
     private val DOING = rx("(?:what are you (?:doing|up to)(?: now)?|what'?s happening|are you (?:still there|done|finished)(?: yet)?|how'?s it going|status)")
     private val REPEAT = rx("(?:repeat(?: that)?|say (?:that|it) again|what did you say|pardon|sorry\\??)")
     private val WRONG = rx("(?:that'?s (?:wrong|not (?:right|it|what i (?:wanted|meant|asked(?: for)?)))|that was wrong|wrong(?: one)?|you did (?:it|that) wrong|that didn'?t work)")
@@ -74,6 +80,11 @@ object Reflex {
     private val WHO = rx("who (?:should|do) i (?:need to )?(?:check (?:in )?on|check in with|message|call|text)(?: today)?")
     private val MISSED = rx("(?:what (?:did|have) i miss(?:ed)?|catch me up|(?:do i have |have i got |are there )?any (?:new )?(?:messages|notifications)|read (?:me )?(?:my |the )?(?:new )?(?:notifications|messages)|who (?:messaged|texted|wrote to) me)(?: today)?")
     private val HELP = rx("(?:help|help me|what can you do|how do you work)")
+    private val REMEMBER = rx("(?:please )?(?:remember|don'?t forget|keep in mind|make a note)(?: that)? (?!to |when |what |how |who |where |if |$THIS$)(.{3,300})|(my name is .{2,60})")
+    private val MEMORY = rx("what (?:do|have) you (?:know|remember|learn(?:ed|t))(?: about me)?|what(?:'?s| is) in your memory|(?:show|read)(?: me)? (?:your|my) memory")
+    private val FORGET_ALL = rx("(?:forget|delete|clear|erase) (?:everything(?: (?:about me|you (?:know|remember)(?: about me)?))?|(?:all )?(?:your|my) memor(?:y|ies))")
+    private val FORGET_FACT = rx("forget (?:that |about )?(.{2,200})")
+    private val RECALL = rx("(?:what|what'?s|who|who'?s|where|where'?s|when|when'?s|which)\\b.*\\b(?:my|i)\\b.*")
     private val TIME = rx("what(?:'?s| is) the (?:time|date)|what time is it(?: now)?|what (?:day|date) is it(?: today)?|what(?:'?s| is) today'?s date")
     private val BATTERY = rx("(?:how much |what(?:'?s| is) (?:my|the) )?battery(?: (?:level|percentage|life|do i have(?: left)?|is left|left))?")
     private val TORCH = rx("(?:turn |switch )?(on|off) (?:the |my )?(?:torch|flash ?light)|(?:turn |switch )?(?:the |my )?(?:torch|flash ?light) (on|off)")
@@ -134,6 +145,8 @@ object Reflex {
             has(SAVED) -> return Intent.WhatDidISave
             has(WHO) -> return Intent.WhoToCheckOn
             has(MISSED) -> return Intent.WhatDidIMiss
+            has(MEMORY) -> return Intent.WhatDoYouRemember
+            has(FORGET_ALL) -> return Intent.ForgetEverything
             has(TIME) -> return Intent.WhatTime
             has(BATTERY) -> return Intent.Battery
             has(HELP) -> return Intent.Help
@@ -184,8 +197,10 @@ object Reflex {
                 return if (AT.containsMatchIn(hour) && WhenParser.looksLikeTime("$day $hour")) Intent.Remind(about, "$day $hour") else Intent.Remind(m.groupValues[2].trim(), day)
             }
         }
+        REMEMBER.matchEntire(s)?.let { m -> return Intent.Remember(m.groupValues.drop(1).first { it.isNotBlank() }.trim()) }
         FORGET.matchEntire(s)?.let { m -> return Intent.CancelReminder(m.groupValues.drop(1).first { it.isNotBlank() }.trim()) }
         remindTo(s)?.let { return it }
+        FORGET_FACT.matchEntire(s)?.let { return Intent.Forget(it.groupValues[1].trim()) }
         TEACH.matchEntire(s)?.let { return Intent.Teach(it.groupValues[1].trim()) }
         FACT_ABOUT.matchEntire(s)?.let { return Intent.FactCheck(it.groupValues[1].trim()) }
         if (COMPOUND.containsMatchIn(s)) return Intent.Task(full)
@@ -198,6 +213,7 @@ object Reflex {
         CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
         OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }
         TAP.matchEntire(s)?.let { return Intent.TapOn(it.groupValues[1].trim()) }
+        if (RECALL.matches(s)) return Intent.Recall(full)
         return Intent.Task(full)
     }
 

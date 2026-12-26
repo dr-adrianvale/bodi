@@ -38,6 +38,11 @@ fun interface Reminders {
     suspend fun remind(about: String, whenText: String): String?
 }
 
+fun interface Notebook {
+    /** Offers to remember [fact] and returns what came of it. */
+    suspend fun offer(fact: String): String
+}
+
 enum class Ending { DONE, DECLINED, FAILED }
 /** [repeatable] is false when the result depended on more than the steps, so replaying them would not do the job again. */
 class Outcome(val ending: Ending, val spoken: String, val steps: List<DoneStep>, val modelCalls: Int, val repeatable: Boolean)
@@ -53,6 +58,7 @@ class Agent(
     private val maxModelCalls: Int = 30,
     /** When the conversation grows past this, it restarts from a short summary. */
     private val contextLimit: Int = llm.contextLimit,
+    private val notebook: Notebook = Notebook { "Not available." },
 ) {
     private val interjections = Channel<String>(Channel.UNLIMITED)
 
@@ -145,6 +151,7 @@ class Agent(
                         val set = reminders.remind(call.input.str("about").orEmpty(), call.input.str("when").orEmpty())
                         Part.ToolResult(call.id, if (set == null) "That time was not understood. Try a form like: tomorrow at 9am" else "Reminder set for $set.", isError = set == null)
                     }
+                    "remember" -> { repeatable = false; Part.ToolResult(call.id, notebook.offer(call.input.str("fact").orEmpty())) }
                     else -> Part.ToolResult(call.id, "There is no such tool.", isError = true)
                 }
                 results += result
