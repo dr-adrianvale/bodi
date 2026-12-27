@@ -169,7 +169,7 @@ Earlier versions did what they were told, one thing at a time. Version 13 adds f
 
 What decides if it worked, on a real phone: 20 real messages answered with none the owner would be ashamed of, and 7 of 10 ordinary goals finished without help.
 
-**Not possible on Android today:** speaking into a phone call. Only the phone's own system apps can. A phone number that answers for the owner, on a server, would do it, but costs money every month and moves calls off the phone, so it is a decision for later.
+**Not possible on Android today:** speaking into a phone call. Only the phone's own system apps can. [An accessibility service may listen to the microphone during a call](https://developer.android.com/media/platform/sharing-audio-input), so holding a conversation through the loudspeaker is worth one experiment on a real phone. Many phones remove their own loudspeaker's sound from what the caller hears, so it may well fail, and Google doesn't allow the accessibility service to be used for recording calls in apps on Play. A phone number that answers for the owner, on a server, would do it, but costs money every month and moves calls off the phone, so it is a decision for later.
 
 ## Safety rules, enforced in code
 
