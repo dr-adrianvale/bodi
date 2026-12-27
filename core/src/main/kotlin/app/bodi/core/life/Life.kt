@@ -37,6 +37,17 @@ data class Reminder(val id: Long, val at: Long, val about: String, val savedId: 
 }
 @Serializable data class Friend(val name: String, val everyDays: Int, val lastContact: Long)
 
+/** Something the user taught Bodi to do whenever they say its [name]. */
+@Serializable
+data class Skill(val id: Long, val name: String, val how: String) {
+    companion object {
+        private const val MOST = 40
+        private fun plain(s: String) = s.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+        fun find(all: List<Skill>, said: String) = all.firstOrNull { plain(it.name) == plain(said) }
+        fun add(all: List<Skill>, new: Skill) = (listOf(new) + all.filterNot { plain(it.name) == plain(new.name) }).take(MOST)
+    }
+}
+
 @Serializable
 data class Life(
     val saved: List<Saved> = emptyList(),
@@ -49,6 +60,8 @@ data class Life(
     val keepHistory: Boolean = true,
     /** What Bodi has worked out about using the apps on this phone. */
     val lessons: List<Lesson> = emptyList(),
+    /** Skills the user has taught Bodi. */
+    val skills: List<Skill> = emptyList(),
     /** A long task that was stopped part-way. */
     val unfinished: Unfinished? = null,
 ) {
@@ -105,7 +118,7 @@ class LifeStore(private val file: File) {
 
     /** Unique even when two things are saved in the same millisecond. */
     @Synchronized
-    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + life.lessons.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
+    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + life.lessons.map { it.id } + life.skills.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
 
     private fun load(): Life {
         if (!file.exists()) return Life()

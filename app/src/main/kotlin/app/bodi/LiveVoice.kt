@@ -36,10 +36,12 @@ class LiveVoice(
     /** Numbers describing the owner's voice, if it is known, and how to get them for any other. */
     owner: FloatArray? = null,
     private val whose: (FloatArray) -> FloatArray? = { null },
+    /** The microphone in their earbuds, if it is to be used. */
+    private val buds: Earbuds? = null,
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val speaker = Speaker()
+    private val speaker = Speaker { buds?.linked == true }
     @Volatile private var on = false
     /** Another app is recording, so the microphone is let go until this is false again. */
     @Volatile var lent = false
@@ -82,8 +84,8 @@ class LiveVoice(
     private var silentFor = 0
     private fun look() {
         if (looked++ % LOOKS != 0) return
-        ears = runCatching { inEars }.getOrDefault(false)
-        call = audio.mode != AudioManager.MODE_NORMAL && audio.mode != AudioManager.MODE_RINGTONE
+        ears = runCatching { inEars || buds?.linked == true && buds.privateLately() }.getOrDefault(false)
+        call = audio.mode.let { it != AudioManager.MODE_NORMAL && it != AudioManager.MODE_RINGTONE && !(buds?.acting == true && it == AudioManager.MODE_IN_COMMUNICATION) }
         // Bodi's own voice counts as music to Android, and some apps keep a silent player open. Together they must not shut the owner out.
         silentFor = if (speaker.playing) 0 else silentFor + 1
         val some = runCatching { player }.getOrDefault(false)
@@ -167,15 +169,17 @@ class LiveVoice(
     }
 
     /** Plays sound as it arrives, and can fall silent at once. */
-    private class Speaker {
+    private class Speaker(private val inBuds: () -> Boolean) {
         private val format = AudioFormat.Builder().setSampleRate(OUT_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
         private val room = maxOf(AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), OUT_RATE / 5 * 2)
         /** Null if this phone has none to give just now. */
         private var track: AudioTrack? = null
         private fun build() = runCatching {
             AudioTrack.Builder().setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(room)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build().also { it.play() }
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(if (buds) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build().also { it.play() }
         }.getOrNull()
+        /** Which way the loudspeaker was opened. */
+        private var buds = false
         private val flow = Flow(OUT_RATE)
         private val lock = Any()
         /** Counted in samples since the last time it was silenced. */
@@ -190,6 +194,8 @@ class LiveVoice(
                 var wasAt = 0
                 while (on) {
                     if (synchronized(lock) { held }) { Thread.sleep(15); continue }
+                    // They were put in, or taken out.
+                    if (inBuds() != buds) { renew(); wasAt = 0 }
                     val at = synchronized(lock) { head() }
                     val left = synchronized(lock) { written } - at
                     when (val d = flow.next(SystemClock.uptimeMillis(), left, moving = at != wasAt)) {
@@ -203,7 +209,7 @@ class LiveVoice(
         }
 
         /** Starts again with a new one, as after a headset was pulled out and the old one died with it. */
-        private fun renew() = synchronized(lock) { runCatching { track?.release() }; track = build(); turn++; written = 0; words = 0; levels.clear() }
+        private fun renew() = synchronized(lock) { runCatching { track?.release() }; buds = inBuds(); track = build(); turn++; written = 0; words = 0; levels.clear() }
 
         private fun write(s: ShortArray, speech: Boolean) {
             var i = 0; var stuck = 0

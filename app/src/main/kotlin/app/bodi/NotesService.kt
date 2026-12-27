@@ -15,6 +15,12 @@ class NotesService : NotificationListenerService() {
     override fun onListenerDisconnected() { running = null }
     override fun onDestroy() { running = null; super.onDestroy() }
 
+    /** Kept only until it has been read out, and only if the user wants that. */
+    override fun onNotificationPosted(s: StatusBarNotification) {
+        if (!App.of(this).settings.readsAloud || !wanted(this, s) || System.currentTimeMillis() - s.postTime > 60_000) return
+        note(this, s)?.takeIf { it.fromPerson }?.let { n -> mainExecutor.execute { BodiService.running?.arrived(n) } }
+    }
+
     companion object {
         /** Notices about the phone itself, which nobody means by "what did I miss". */
         private val SYSTEM = setOf("android", "com.android.systemui")
@@ -23,8 +29,21 @@ class NotesService : NotificationListenerService() {
         /** Null if the user has not allowed it. */
         fun waiting(c: Context): List<Note>? {
             val all = runCatching { running?.activeNotifications }.getOrNull() ?: return null
-            return all.filter { it.isClearable && it.packageName !in SYSTEM && it.packageName != c.packageName && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 }.mapNotNull { note(c, it) }
+            return all.filter { wanted(c, it) }.mapNotNull { note(c, it) }
         }
+
+        private fun wanted(c: Context, s: StatusBarNotification) = s.isClearable && s.packageName !in SYSTEM && s.packageName != c.packageName && s.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
+
+        /** Every line of the chat that the app put in, not only the last. The user's own have nobody's name. */
+        private fun lines(x: Bundle): List<String> = runCatching {
+            @Suppress("DEPRECATION") val all = x.getParcelableArray(Notification.EXTRA_MESSAGES).orEmpty().filterIsInstance<Bundle>()
+            val group = x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)
+            all.mapNotNull { m ->
+                @Suppress("DEPRECATION") val who = (m.getCharSequence("sender") ?: (m.getParcelable<android.os.Parcelable>("sender_person") as? android.app.Person)?.name)?.toString()
+                val words = m.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (who == null || words.isEmpty()) null else if (group) "$who: $words" else words
+            }
+        }.getOrDefault(emptyList())
 
         private fun note(c: Context, s: StatusBarNotification): Note? {
             val x = s.notification.extras
@@ -32,7 +51,7 @@ class NotesService : NotificationListenerService() {
             val title = words(Notification.EXTRA_TITLE); val text = words(Notification.EXTRA_BIG_TEXT).ifEmpty { words(Notification.EXTRA_TEXT) }
             if (title.isEmpty() && text.isEmpty()) return null
             val app = runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(s.packageName, 0)).toString() } }.getOrDefault("An app")
-            return Note(app, s.packageName, title, text, s.postTime, s.notification.category == Notification.CATEGORY_MESSAGE, s.key, answer(s) != null)
+            return Note(app, s.packageName, title, text, s.postTime, s.notification.category == Notification.CATEGORY_MESSAGE, s.key, answer(s) != null, lines(x), x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
         }
 
         private fun answer(s: StatusBarNotification) = s.notification.actions?.firstOrNull { a -> a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true }

@@ -35,6 +35,13 @@ class Checkup(private val context: Context) {
                 loudest > SPOKEN -> "I heard you"
                 else -> "The microphone works, but I heard no voice"
             })
+            val buds = Earbuds(context)
+            if (buds.there) {
+                now("Now into your earbuds")
+                val open = kotlinx.coroutines.suspendCancellableCoroutine { c -> buds.link(firmly = true) { if (c.isActive) c.resumeWith(Result.success(it)) } }
+                val (there, loud) = try { if (open) ears() else false to 0f } finally { buds.unlink() }
+                tell("Earbuds", open && there && loud > SPOKEN, if (!open) "Their microphone didn't open, so Bodi can't hear you with the phone in a bag" else if (loud > SPOKEN) "I heard you through them" else "Their microphone opened, but I heard no voice")
+            }
             now("Looking at the screen")
             val seen = service?.let { withTimeoutOrNull(4_000) { it.seesHere() } }
             tell("Seeing the screen", (seen ?: 0) > 0, if (service == null) "Bodi's accessibility service is off" else if ((seen ?: 0) > 0) "I can see $seen things here" else "It's on, but shows me nothing. Turn it off and on again")

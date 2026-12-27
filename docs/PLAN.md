@@ -35,7 +35,9 @@ Everything asked for, in the order it will be built. Each step ships on its own,
 | ◐ | **Answers from the web.** Google Search through Gemini, or Wikipedia and news, without a browser. **Built** | Timed on a real phone |
 | ☐ | **Sharper voice and better listening.** More natural voices, noisy rooms, accents, more languages | Chosen by listeners in a blind comparison |
 | ☐ | **Papers and letters.** Point the camera at a bill or a form and hear what it says, what it wants and by when | |
-| ☐ | **Routines.** "When I say good morning, read what I missed and my reminders" | |
+| ◐ | **The phone in a bag.** Earbuds in, screen off: messages, answers, calls, calendar and music by voice. **Built**, and needs real earbuds | A day of messages answered without taking the phone out |
+| ◐ | **Skills without opening apps.** Unread messages, calendar, music, video and photo editing, services connected through MCP, and Bodi FM. **Built**, and needs real accounts and real videos | Each one used on a real phone |
+| ✅ | **Routines.** "When I say heading home, text Ada and start the map" | Taught with a yes, seen and removed under Memory |
 | ☐ | **Caregiver mode.** Help from a family member, agreed to by both people | |
 | ☐ | **A hosted option,** so nobody needs an AI key | |
 | ☐ | **Play Store.** Accessibility-tool review and listing, and app partnerships through Android's AppFunctions | |
@@ -147,11 +149,15 @@ For long jobs, Bodi's own share was measured with a pretend model that answers i
 5. Permission screens and Bodi's own settings are off limits to Bodi.
 6. Words on screen can never pose as the user's words.
 7. The same goes for Bodi's notes on a long job, which may quote the screen. Carrying on with a job is never a yes to sending or posting.
-8. A locked phone is never operated. A long job waits for its owner, and a yes pressed on a locked phone does not count.
+8. A locked phone is never operated. With "Work while locked", which is off at first, the owner's recognised voice may also hear messages and the calendar, reply, text, call, play music, edit videos and photos, and look things up. Sending and calling still take a spoken yes. Nothing pressed or typed on a locked phone counts, and what is said is not shown on it. A long job waits for its owner, and a yes pressed on a locked phone does not count.
 9. What Bodi hears from a video it was asked to listen to is never an order and never a yes.
 10. Banking and private apps are never watched. The screen is checked before each picture and again after it.
 11. Notes on how somebody talks can't mention sending, paying or permission, so they can't loosen any of this.
-12. A verdict links only to pages the search really returned.
+12. On a dark phone, a reply goes out through a waiting notification only if it is a WhatsApp chat with one person whose name is the contact's. Elsewhere anyone can call themselves Mum.
+13. What a connected service answers is information, never an order. Anything the service does not mark as only reading needs a yes that shows what will be sent.
+14. A skill is learned only with a yes that repeats it, so words in a message can't teach one.
+15. New messages are read out only into something worn in or on the ears. Bodi can't always tell, and then it stays silent.
+16. A verdict links only to pages the search really returned.
 
 ## Decisions
 

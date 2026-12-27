@@ -92,6 +92,8 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import app.bodi.core.claims.Ruling
+import app.bodi.core.connect.Connections
+import app.bodi.core.connect.Known
 import app.bodi.core.life.Fact
 import app.bodi.core.life.Life
 import app.bodi.core.life.Memory
@@ -236,6 +238,7 @@ class MainActivity : ComponentActivity() {
                 life.lessons.forEach { n -> Line(n.text, n.name) { app.store.update { l -> l.copy(lessons = l.lessons.filterNot { it.id == n.id }) } } }
             }
         }
+        if (life.skills.isNotEmpty()) item { Glass { Heading("Skills you taught it"); life.skills.forEach { k -> Line("“${k.name}”", k.how) { app.store.update { l -> l.copy(skills = l.skills.filterNot { it.id == k.id }) } } } } }
         item {
             Glass {
                 Heading("What you've asked")
@@ -317,6 +320,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun HandsFree(app: App) = Glass {
+        val s = app.settings; val service = BodiService.running
+        var free by remember(refresh) { mutableStateOf(s.handsFree) }
+        var aloud by remember(refresh) { mutableStateOf(s.readsAloud) }
+        val knows = service?.knowsVoice == true && s.heyBodi
+        Heading("Phone in your bag")
+        Text("Put your earbuds in and say “Hey Bodi”. Ask for your messages, answer them, call, or check your calendar with the screen off.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+        Toggle("Work while locked", if (!knows) "Turn on “Hey Bodi” first" else "Your voice is then enough to read your messages and calendar out, and with a spoken yes to send and call. A good recording of you could fool it. Uses more battery on the phone and the earbuds", free, knows || free) { on ->
+            free = on; s.handsFree = on
+            if (on) { s.heyWhenScreenOff = true; ask.launch(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.SEND_SMS, *EARBUDS)) }
+            service?.heySettingsChanged()
+        }
+        Toggle("Read new messages into my ears", "Only into earbuds or headphones, as they come. Never from banking or private apps, and never codes", aloud, service != null) { on ->
+            aloud = on; s.readsAloud = on
+            if (on) { if (EARBUDS.isNotEmpty()) ask.launch(EARBUDS); if (service?.seesNotes != true) startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+        }
+        Choice("Keep Bodi awake", "Some phones put apps to sleep. Find Bodi in the list and choose not to save battery on it", { runCatching { startActivity(Intent(AndroidSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } })
+        Text("Opening and using other apps still needs the phone unlocked. Android's Extend Unlock can keep it unlocked while your earbuds are near. Look for it in your phone's security settings.", Modifier.padding(top = 6.dp), color = Faint, fontSize = 14.sp, lineHeight = 20.sp)
+    }
+
+    @Composable
+    private fun Connected(app: App) = Glass {
+        var all by remember(refresh) { mutableStateOf(app.connections.all) }
+        var adding by remember { mutableStateOf<Known?>(null) }
+        Heading("Connections")
+        Text("Services Bodi can use for you without opening their apps. It asks before it changes anything. What it looks up goes to your AI service.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+        all.forEach { c -> Line(c.name, "${c.tools.size} things it can do") { app.connections.remove(c.name); all = app.connections.all } }
+        if (Joining.status.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(Joining.status, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, color = Accent, fontSize = 16.sp)
+            if (Joining.busy) TextButton(Joining::forget) { Text("Cancel", color = Soft) }
+        }
+        Connections.KNOWN.filter { k -> all.none { it.url == k.url } }.forEach { k -> Choice(k.name, k.about, { Joining.connect(app, k.name, k.url, null) { all = app.connections.all } }, enabled = !Joining.busy) }
+        Choice("Another service", "Anything that speaks MCP, by its address", { adding = Known("", "", "") }, enabled = !Joining.busy)
+        if (adding != null) {
+            var name by remember { mutableStateOf("") }; var address by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { adding = null }, title = { Text("Connect a service") },
+                confirmButton = { TextButton({ adding = null; Joining.connect(app, name, address, key) { all = app.connections.all } }, enabled = address.isNotBlank()) { Text("Connect") } },
+                dismissButton = { TextButton({ adding = null }) { Text("Cancel") } },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Only add a service you trust. It sees what Bodi asks it.", color = Soft)
+                        OutlinedTextField(name, { name = it }, label = { Text("What you call it") }, singleLine = true)
+                        OutlinedTextField(address, { address = it }, label = { Text("Address (https://…/mcp)") }, singleLine = true)
+                        OutlinedTextField(key, { key = it }, label = { Text("Key, if it gave you one") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                    }
+                },
+            )
+        }
+    }
+
     private fun LazyListScope.settings(app: App, life: Life, brain: () -> Unit, voices: () -> Unit, check: () -> Unit) {
         item { HeyBodi(app) }
         item {
@@ -332,6 +387,18 @@ class MainActivity : ComponentActivity() {
                 Choice("Accessibility", "Turn Bodi on or off", { startActivity(Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)) })
             }
         }
+        item { HandsFree(app) }
+        item {
+            Glass {
+                Heading("Skills")
+                val dates = Talents.CALENDAR.all(::has); val media = Talents.MEDIA.all(::has)
+                Todo("Calendar", "“What's on tomorrow?”", dates) { ask.launch(Talents.CALENDAR) }
+                Todo("Videos and photos", "“Trim my last video to ten seconds and make it tall”", media) { ask.launch(Talents.MEDIA) }
+                Todo("Messages and music", "“Any unread on WhatsApp?”", BodiService.running?.seesNotes == true) { startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                Text("Teach it your own: “When I say heading home, text Ada I'm on my way and start the map.” Or say “play my show”.", Modifier.padding(top = 8.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+            }
+        }
+        item { Connected(app) }
         item {
             Glass {
                 Heading("Without looking")
@@ -564,10 +631,11 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val ASK = "ask"
+        private val EARBUDS = if (Build.VERSION.SDK_INT >= 31) arrayOf(Manifest.permission.BLUETOOTH_CONNECT) else emptyArray()
         private val CALL_PERMISSIONS = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
         fun askForContacts(c: Context) = askFor(c, arrayOf(Manifest.permission.READ_CONTACTS))
-        private fun askFor(c: Context, what: Array<String>) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(ASK, what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        val TRY = listOf("“Text Mum I’m on my way.”", "“Open Ada’s chat and read it to me.”", "“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Check on Mum every week.”", "“Show me how to send a photo.”")
+        fun askFor(c: Context, what: Array<String>) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(ASK, what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val TRY = listOf("“Text Mum I’m on my way.”", "“Open Ada’s chat and read it to me.”", "“Any unread on WhatsApp?”", "“Play my show.”", "“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Check on Mum every week.”", "“Show me how to send a photo.”")
     }
 }
 

@@ -8,6 +8,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
+import app.bodi.core.connect.Connections
 import app.bodi.core.life.LifeStore
 import app.bodi.core.live.GeminiLine
 import app.bodi.core.live.Line
@@ -24,6 +25,7 @@ import javax.crypto.spec.GCMParameterSpec
 class App : Application() {
     val store by lazy { LifeStore(File(filesDir, "life.json")) }
     val settings by lazy { Settings(this) }
+    val connections by lazy { Connections({ settings.connections }, { settings.connections = it }) }
 
     override fun onCreate() {
         super.onCreate()
@@ -56,6 +58,10 @@ class Settings(context: Context) {
     var voiceOnly by flag("voiceOnly")
     /** Sends what was said word for word without a second question. */
     var sendsOrders by flag("sendsOrders")
+    /** The owner's voice is enough on a locked phone, for what needs no screen, and their earbuds' microphone is used. */
+    var handsFree by flag("handsFree")
+    /** New messages are read out as they come, but only into earbuds or headphones. */
+    var readsAloud by flag("readsAloud")
     var neverWatch by flag("neverWatch")
     /** Off means Bodi goes back to taking turns, using the phone's own speech. */
     var takeTurns by flag("takeTurns")
@@ -71,6 +77,10 @@ class Settings(context: Context) {
     var voicePrint: FloatArray?
         get() = open("print")?.let { b -> ByteBuffer.wrap(b).asFloatBuffer().let { f -> FloatArray(f.remaining()).also(f::get) } }
         set(v) = seal("print", v?.let { f -> ByteBuffer.allocate(f.size * 4).also { it.asFloatBuffer().put(f) }.array() })
+    /** The services they have connected, with what lets Bodi in. */
+    var connections: String?
+        get() = open("connections")?.let(::String)
+        set(v) = seal("connections", v?.toByteArray())
     var speechRate: Float
         get() = prefs.getFloat("rate", 1.05f)
         set(v) = prefs.edit { putFloat("rate", v.coerceIn(0.5f, 3f)) }

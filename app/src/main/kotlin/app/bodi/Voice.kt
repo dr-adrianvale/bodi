@@ -57,8 +57,7 @@ class Voice(private val context: Context, private val events: Events) {
     }
 
     private fun setUp() {
-        // The accessibility stream has its own volume, so Bodi is heard over a loud video.
-        tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        through(earbuds)
         tts.setSpeechRate(App.of(context).settings.speechRate)
         App.of(context).settings.voice.let { if (it.isNotEmpty()) use(it) }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -105,6 +104,15 @@ class Voice(private val context: Context, private val events: Events) {
     val current: String get() = App.of(context).settings.voice.ifEmpty { runCatching { tts.voice?.name }.getOrNull().orEmpty() }
 
     fun use(id: String): Boolean = runCatching { tts.voices.firstOrNull { it.name == id }?.let { tts.setVoice(it) == TextToSpeech.SUCCESS } }.getOrNull() ?: false
+
+    private var earbuds = false
+    /** With the earbuds' microphone open, sound only reaches them the way a call does. */
+    fun through(earbuds: Boolean) {
+        this.earbuds = earbuds
+        // The accessibility stream has its own volume, so Bodi is heard over a loud video.
+        val usage = if (earbuds) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY
+        if (ready) tts.setAudioAttributes(AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+    }
 
     fun rate(r: Float) { tts.setSpeechRate(r) }
 

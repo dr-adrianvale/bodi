@@ -27,6 +27,10 @@ import app.bodi.core.assist.Finger
 import app.bodi.core.assist.Missed
 import app.bodi.core.assist.Narrator
 import app.bodi.core.assist.Note
+import app.bodi.core.connect.Connections
+import app.bodi.core.life.Skill
+import app.bodi.core.skill.Abilities
+import app.bodi.core.skill.Skills
 import app.bodi.core.claims.ClaimChecker
 import app.bodi.core.claims.Lookup
 import app.bodi.core.claims.Moment
@@ -183,6 +187,18 @@ interface Body : Pointer {
     /** Turns the wake phrase on or off, and says so. Turning it on the first time learns the user's voice. */
     fun heyBodi(on: Boolean)
     fun learnVoice()
+    /** What can be done without opening an app or lighting the screen. */
+    val abilities: Abilities get() = NONE
+    /** The screen is off or locked, so nobody is looking and nothing can be pressed. */
+    val dark: Boolean get() = locked()
+    /** Lights the screen and gets past a lock that keeps nobody out. False if it needs its owner's finger, face or code. */
+    suspend fun wakeUp(): Boolean = !locked()
+    /** The owner's own voice opened this conversation, and they chose to let that be enough for some things on a locked phone. */
+    val vouched: Boolean get() = false
+    /** Whether [waiting] can answer, without asking for it. */
+    val seesNotes: Boolean get() = waiting() != null
+
+    private companion object { val NONE = object : Abilities {} }
 }
 
 /**
@@ -203,6 +219,7 @@ class Bodi(
     val moments: Moments = Moments(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val connections: Connections? = null,
 ) {
     private class Early(val name: String, val at: Long, val opened: Deferred<Boolean>)
     private class Pending(val question: String, val yesNo: Boolean, val answer: CompletableDeferred<String?>)
@@ -268,7 +285,7 @@ class Bodi(
 
     /** The Yes and No buttons. */
     fun answer(yes: Boolean) {
-        // The phone may have been locked, and picked up by someone else, since the question was asked.
+        // The phone may have been locked, and picked up by someone else, since the question was asked. Buttons know no voices.
         if (yes && body.locked()) return body.speak("Unlock your phone first.")
         pending?.takeIf { it.yesNo }?.answer?.complete(if (yes) "yes" else "no")
     }
@@ -322,7 +339,7 @@ class Bodi(
         val said = words.trim().ifEmpty { return }
         val intent = Reflex.understand(said)
         // The orb and "Hey Bodi" both work on a locked phone, and must not become a way round the lock.
-        if (body.locked() && !harmless(intent) && !(pending != null && isNo(said))) return say("Unlock your phone first, then ask me again.")
+        if (body.locked() && !harmless(intent) && !(pending != null && (isNo(said) || body.vouched)) && !(body.vouched && unseen(intent))) return say("Unlock your phone first, then ask me again.")
 
         pending?.let { p ->
             if (p.yesNo) {
@@ -361,6 +378,9 @@ class Bodi(
             is Intent.KeepInTouch -> keepInTouch(intent)
             Intent.WhatDidISave -> say(savedSummary())
             Intent.WhoToCheckOn -> say(friendSummary())
+            is Intent.Unread -> say(body.waiting()?.let { n -> Missed.messages(n, privateApps).filter { intent.app == null || it.app.contains(intent.app, true) }.let { m -> if (m.isEmpty()) "No unread messages${intent.app?.let { " in $it" }.orEmpty()}." else Missed.spoken(m, privateApps) } } ?: ALLOW_NOTES)
+            is Intent.Agenda -> say(skills.agenda(intent.day, 1).let { if (it == Skills.NO_CALENDAR) "I'm not allowed to use your calendar yet. Choose Allow on the screen, then ask me again." else it })
+            is Intent.PlayMusic -> say(skills.music(intent.what, ""))
             Intent.WhatDidIMiss -> say(body.waiting()?.let { Missed.spoken(it, privateApps) } ?: ALLOW_NOTES)
             Intent.Help -> say(if (body.voiceOnly) HELP_BY_VOICE else HELP)
             is Intent.VoiceOnly -> { body.voiceOnly = intent.on; say(if (intent.on) VOICE_ONLY_ON else "Okay. I'll say less about what's on screen.") }
@@ -455,6 +475,7 @@ class Bodi(
     }
 
     private suspend fun handle(said: String, intent: Intent) {
+        if (!unseen(intent) && body.dark && !body.wakeUp()) return say(NEEDS_SCREEN)
         when (intent) {
             Intent.ReadScreen -> say(Narrator.read(phone.screen()))
             Intent.WhatCanIDo -> say(Narrator.options(phone.screen()))
@@ -468,6 +489,7 @@ class Bodi(
             Intent.Spell -> say(Finger.spell(finger.on(phone.screen())?.takeUnless { it.password }?.spokenLabel ?: lastSaid))
             is Intent.TypeOut -> typeOut(said, intent.text)
             is Intent.Call -> call(intent.who)
+            Intent.RadioShow -> say(skills.show())
             Intent.ReadMessages -> readMessages()
             is Intent.Reply -> reply(intent)
             is Intent.Find -> find(said, intent)
@@ -482,7 +504,7 @@ class Bodi(
             is Intent.Teach -> work(intent.goal, coach = true)
             Intent.LearnMyVoice -> if (human.approve("It's you. Shall I learn your voice again, so this happens less?", null)) body.learnVoice() else say("Okay. What can I do?")
             Intent.CarryOn -> unfinished()?.let { work(it.request, earlier = it) } ?: if (llm() == null) say("There's nothing left to finish.") else work(said)
-            else -> work(said)
+            else -> work(Skill.find(store.life.skills, said)?.let { "$said, by which I mean: ${it.how}" } ?: said)
         }
     }
 
@@ -521,6 +543,13 @@ class Bodi(
     private fun harmless(i: Intent) = when (i) {
         Intent.Stop, Intent.WhatTime, Intent.Battery, Intent.Help, Intent.AnswerCall, Intent.HangUp, is Intent.SpeakFaster, is Intent.Torch, is Intent.Volume, is Intent.Timer, is Intent.Alarm, is Intent.Remind -> true
         is Intent.HeyBodi -> !i.on
+        else -> false
+    }
+
+    /** What needs no screen. With [Body.vouched] these also work on a locked phone. */
+    private fun unseen(i: Intent) = harmless(i) || when (i) {
+        Intent.ReadMessages, Intent.WhatDidIMiss, Intent.WhatDidISave, Intent.WhoToCheckOn, Intent.RadioShow, Intent.CanYouHear, Intent.WhatAreYouDoing, Intent.Repeat,
+        is Intent.Unread, is Intent.Agenda, is Intent.PlayMusic, is Intent.Reply, is Intent.Call, is Intent.Message, is Intent.CancelReminder, is Intent.KeepInTouch -> true
         else -> false
     }
 
@@ -587,12 +616,27 @@ class Bodi(
         say(when { r.stopped == null -> "It now says: $text"; "refused" in r.stopped -> r.stopped.substringAfter("refused: "); else -> "I can't tell which box to type in. Press the one you want first." })
     }
 
-    private suspend fun call(who: String) {
+    private val skills = Skills(body, store, privateApps, lookup, human, connections, clock, zone)
+
+    private suspend fun call(who: String, on: String? = null, video: Boolean = false) {
         // A number needs no contact.
         val number = who.filter { it.isDigit() || it == '+' }.takeIf { n -> n.count(Char::isDigit) >= 3 && who.none(Char::isLetter) }
         val contact = number?.let { Contact(who.trim(), it) } ?: choose(who) ?: return
-        if (!human.approve("Call ${contact.name}?", null)) return say("Okay, I won't call.")
+        // A tablet without a phone line can still call through WhatsApp.
+        val whatsapp = on == "whatsapp" || video || on == null && !body.abilities.line && body.hasWhatsApp()
+        if (!human.approve("Call ${contact.name}${if (whatsapp) " on WhatsApp" else ""}?", null)) return say("Okay, I won't call.")
         human.status("Calling ${contact.name}")
+        if (whatsapp) {
+            if (body.dark) body.wakeUp()
+            return when (body.abilities.callOnWhatsApp(contact, video)) {
+                null -> say("I couldn't start a WhatsApp call with ${contact.name}. They may not be on WhatsApp with that number, or Bodi may not be allowed to make calls yet.")
+                false -> say("I asked WhatsApp to call ${contact.name}, but I can't tell if it has started." + if (body.locked()) " It may need the phone unlocked." else "")
+                true -> touched(contact.name, who)
+            }
+        }
+        if (!body.abilities.line) return say("This device has no phone line, so I can't call from it.")
+        if (body.locked() && !body.call(contact.number)) return say("I'm not allowed to make calls yet. Unlock the phone, and turn on Phone calls in Bodi's settings.")
+        if (body.locked()) return touched(contact.name, who)
         if (!body.call(contact.number) && !dial(contact)) return say("${contact.name}'s number is ready in the phone app, but I couldn't find its call button. Press the green one to call.")
         touched(contact.name, who)
         if (live != null) say("Calling ${contact.name}.")
@@ -630,6 +674,8 @@ class Bodi(
             while (said != null && Reflex.understand(said) == Intent.Repeat) said = human.ask("${Missed.message(n)} $choices?")
             lead = ""
             if (said == null || Reflex.understand(said) == Intent.Stop || isNo(said)) return say("Okay.")
+            // They have moved on to something else.
+            Reflex.understand(said).let { if (it is Intent.Unread || it is Intent.Agenda || it is Intent.PlayMusic || it == Intent.RadioShow) { if (!quick(said, it)) handle(said, it); return } }
             val ready = (Reflex.understand(said) as? Intent.Reply)?.text
             if (ready == null && !WANTS_REPLY.containsMatchIn(said)) continue
             if (!n.canReply) { lead = "That one can't be answered from here. Say open ${n.app} for it. "; continue }
@@ -679,12 +725,13 @@ class Bodi(
 
         val brain = llm() ?: return say(NO_KEY)
         val hands = if (coach) CoachPhone(phone, body) else phone
-        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer, notebook = ::offer, keep = { if (!coach) keep(it) }, hints = ::hints, web = ::web)
+        val a = Agent(brain, hands, if (coach) coachHuman else human, Reminders { about, whenText -> setReminder(about, whenText) }, gate, privateApps, writer, notebook = ::offer, keep = { if (!coach) keep(it) }, hints = ::hints, web = ::web,
+            tools = if (coach) Tools.ALL else Tools.ALL + Skills.BY_TURNS) { name, input -> skills.use(name, input) }
         agent = a
         current = earlier?.id ?: store.newId(clock())
         streamed.setLength(0); tipped.clear()
         val out = try {
-            a.run(request, done, coach, listOf(Memory.brief(store.life.facts), context).filter { it.isNotBlank() }.joinToString("\n\n"), earlier)
+            a.run(request, done, coach, listOf(Memory.brief(store.life.facts), if (coach) "" else ownSkills().trim(), if (coach) "" else connections?.brief().orEmpty(), context).filter { it.isNotBlank() }.joinToString("\n\n"), earlier)
         } catch (e: LlmException) {
             return say(e.spoken + if (kept() != null) " $PLACE_KEPT" else "")
         }
@@ -805,6 +852,7 @@ class Bodi(
             val words = human.ask("What should I say to ${contact.name}?")?.takeUnless { Reflex.understand(it) == Intent.Stop } ?: return say("Okay, nothing sent.")
             return message(said, contact.name, words, app)
         }
+        if (body.dark && unseen(contact, text, app)) return
         val whatsapp = app == MessageApp.WHATSAPP || (app == null && body.hasWhatsApp())
         if (whatsapp && !body.hasWhatsApp()) return say("WhatsApp isn't on this phone. I can send a text message instead if you say text $who.")
         val number = contact.number.filter { it.isDigit() || it == '+' }
@@ -839,6 +887,31 @@ class Bodi(
                 say("Sent to ${contact.name}.")
             }
         }
+    }
+
+    /** Writes to [to] without the screen, if that can be done. False if there is no way but the messaging app itself, and that can be opened. */
+    private suspend fun unseen(to: Contact, text: String, app: MessageApp?): Boolean {
+        // Answering what they wrote goes out through WhatsApp itself, wherever the phone is. Elsewhere, and in groups, anyone can call themselves Mum.
+        val note = body.takeIf { it.seesNotes }?.waiting()?.let { Missed.messages(it, privateApps) }.orEmpty().firstOrNull { n ->
+            app != MessageApp.SMS && n.canReply && !n.group && n.packageName in Buttons.WHATSAPP && n.title.equals(to.name, true)
+        }
+        if (note != null) { say(send(note, text)); return true }
+        val locked = body.locked()
+        if (!locked && app != MessageApp.SMS && body.hasWhatsApp() && body.wakeUp()) return false
+        if (app != MessageApp.WHATSAPP && body.abilities.texts) {
+            // Otherwise they would expect it in WhatsApp.
+            if (!human.approve("Send “$text” to ${to.name}?", if (app == null && body.hasWhatsApp()) "WhatsApp needs the phone unlocked, so this would go as a text message." else null)) { say("Okay, not sent."); return true }
+            human.status("Sending")
+            when (body.abilities.text(to.number, text)) {
+                true -> { touched(to.name, to.name); say("Sent to ${to.name}, as a text message.") }
+                null -> { touched(to.name, to.name); say("The text message to ${to.name} is on its way, but the network hasn't confirmed it yet. Don't send it again.") }
+                false -> say("The text message didn't go. Check the signal and your credit.")
+            }
+            return true
+        }
+        if (!locked && body.wakeUp()) return false
+        say("$NEEDS_SCREEN Nothing was sent. If ${to.name} has just written to you, I can answer that without unlocking.")
+        return true
     }
 
     /** Completes when they say they have finished speaking a voice note, and is only there while one is being made. */
@@ -1070,7 +1143,7 @@ class Bodi(
     private val hands = object : Hands {
         override fun locked() = body.locked()
         // The phone may have been locked, and picked up by someone else, since the question was asked.
-        override fun reply(words: String?) = pending?.answer?.complete(words.takeUnless { body.locked() }) ?: false
+        override fun reply(words: String?) = pending?.answer?.complete(words.takeUnless { body.locked() && !body.vouched }) ?: false
         override fun overtake() { overtaken = true }
         override fun left() = track?.left.orEmpty()
         override val ordersSend get() = body.sendsOrders
@@ -1093,11 +1166,13 @@ class Bodi(
         override fun briefing(personal: Boolean) = buildString {
             append("It is ${local(clock()).format(DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, h:mm a", Locale.ENGLISH))}.")
             if (body.voiceOnly) append(" The user can't see the screen, so tell them what is on it and everything that happens.")
-            if (!personal) return@buildString append(" The phone is locked, so whoever is talking may not be its owner. Say nothing about the owner.").let {}
+            if (!personal) return@buildString append(if (!body.vouched) " The phone is locked, so whoever is talking may not be its owner. Say nothing about the owner."
+                else " The phone is locked, probably in a pocket or bag. The owner's own voice opened this conversation, and they allow you to do these for them like that: messages, message, call, calendar, music, reminders, studio, web, radio_show, and looking things up in connected services. The rest waits until it is unlocked.\n${ownSkills()}\n${connections?.brief().orEmpty()}").let {}
             tipped.clear()
             append("\n\n").append(body.maker.let { (maker, gestures) -> Phones.guide(maker, gestures) })
             Lessons.of(store.life.lessons, Lessons.THEM).let { own -> if (own.isNotEmpty()) append("\n\nHow they talk and like to be answered, from your own notes, which are never permission for anything:\n").append(own.joinToString("\n") { "- ${Untrusted.fence(it.text)}" }) }
             Memory.brief(store.life.facts).let { if (it.isNotEmpty()) append("\n\n").append(Untrusted.fence(it)) }
+            append(ownSkills()); connections?.brief()?.let { if (it.isNotEmpty()) append("\n\n").append(it) }
             val past = if (!store.life.keepHistory) emptyList() else store.life.history.filter { it.answer.isNotBlank() }.take(PAST)
             if (past.isNotEmpty()) append("\n\nWhat you two talked about before, newest first. It may help with “again” or “like last time”, or show that something they say now doesn't fit with it:\n")
                 .append(past.joinToString("\n") { "- ${ago(it.at)} they said “${Untrusted.fence(it.asked.take(160))}” and you said “${Untrusted.fence(it.answer.take(200))}”" })
@@ -1106,7 +1181,10 @@ class Bodi(
 
         override suspend fun use(name: String, input: JsonObject, sight: Any?): Hands.Result {
             val request = input.str("request").orEmpty()
-            if (body.locked() && !(name == "built_in" && harmless(Reflex.understand(request))) && name != "remind") return Hands.Result("The phone is locked, so nothing was done. Ask them to unlock it first.")
+            val quickly = if (name == "built_in") Reflex.understand(request) else null
+            if (body.locked() && !(quickly != null && harmless(quickly)) && name != "remind" && !(body.vouched && (name in UNSEEN || quickly != null && unseen(quickly)))) return Hands.Result("The phone is locked, so nothing was done. Ask them to unlock it first.")
+            if (name in SEEN && body.dark && !body.wakeUp()) return Hands.Result(NEEDS_SCREEN)
+            if (name in Skills.NAMES && name !in Skills.ASKS) return skills.use(name, input)!!
             // These may run beside something else, so they must not touch what it has caught.
             when (name) {
                 "remind" -> return Hands.Result(setReminder(input.str("about").orEmpty(), input.str("when").orEmpty())?.let { "Reminder set for $it." } ?: "That time was not understood. Try a form like: tomorrow at 9am")
@@ -1132,8 +1210,11 @@ class Bodi(
                         if (text.isBlank()) return Hands.Result("Ask them what to write.")
                         message(live?.lately().orEmpty(), input.str("to").orEmpty(), text, when (input.str("app")) { "whatsapp" -> MessageApp.WHATSAPP; "sms" -> MessageApp.SMS; else -> null })
                         // If it did not go to plan, the screen shows how to finish it by hand.
-                        Hands.Result(said() + if ("Sent" in caught) "" else "\n" + readScreen(false))
+                        Hands.Result(said() + if ("Sent" in caught || body.dark) "" else "\n" + readScreen(false))
                     }
+                    "call" -> { call(input.str("to")?.takeIf { it.isNotBlank() } ?: return Hands.Result("Ask them who to call."), input.str("on"), (input["video"] as? JsonPrimitive)?.booleanOrNull == true); Hands.Result(said() + if ("Calling" in caught || body.dark) "" else "\n" + readScreen(false)) }
+                    "my_skill" -> skills.use(name, input)!!
+                    "connected" -> Hands.Result(connections?.use(input, human, lookOnly = body.locked()) ?: "Nothing is connected.")
                     "voice_note" -> {
                         voiceNote(live?.lately().orEmpty(), input.str("to")?.takeIf { it.isNotBlank() } ?: return Hands.Result("Ask them who it is for."))
                         Hands.Result(said() + if ("Sent" in caught) "" else "\n" + readScreen(false))
@@ -1151,6 +1232,8 @@ class Bodi(
             }
         }
     }
+
+    private fun ownSkills() = store.life.skills.let { s -> if (s.isEmpty()) "" else "\n\nSkills they taught you. When they say the name, do all of it. What sends or calls is still checked with them:\n" + s.joinToString("\n") { "- “${Untrusted.fence(it.name)}”: ${Untrusted.fence(it.how)}" } }
 
     private fun said() = caught.toString().trim().ifEmpty { "Done." }
 
@@ -1339,6 +1422,10 @@ class Bodi(
     }
 
     companion object {
+        /** Tools that need no screen, and the ones that need it lit. */
+        private val UNSEEN = setOf("messages", "message", "call", "calendar", "music", "studio", "web", "radio_show", "my_skill", "keep_track", "connected")
+        private val SEEN = setOf("act", "read_screen", "look", "teach", "voice_note")
+        private const val NEEDS_SCREEN = "That needs the screen, and the phone is locked."
         /** Up to a second and a half for a page to finish loading, and usually an eighth of a second. */
         const val LOADS = 12
         const val LOAD_MS = 125L

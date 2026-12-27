@@ -16,6 +16,8 @@ import app.bodi.core.llm.Part
 import app.bodi.core.llm.Request
 import app.bodi.core.llm.Role
 import app.bodi.core.llm.Stop
+import app.bodi.core.llm.ToolSpec
+import app.bodi.core.live.Hands
 import app.bodi.core.safety.PrivateApps
 import app.bodi.core.safety.RiskGate
 import app.bodi.core.safety.Untrusted
@@ -79,6 +81,9 @@ class Agent(
     private val hints: (ScreenSnapshot) -> String = { "" },
     /** Looks something up. Also given what the user has said. */
     private val web: suspend (JsonObject, String) -> String = { _, _ -> "Not available." },
+    private val tools: List<ToolSpec> = Tools.ALL,
+    /** Runs a tool that is not about the screen. Null if there is none called that. */
+    private val skill: suspend (String, JsonObject) -> Hands.Result? = { _, _ -> null },
 ) {
     private val interjections = ConcurrentLinkedQueue<String>()
 
@@ -222,7 +227,11 @@ class Agent(
                         Part.ToolResult(call.id, if (set == null) "That time was not understood. Try a form like: tomorrow at 9am" else "Reminder set for $set.", isError = set == null)
                     }
                     "remember" -> { repeatable = false; Part.ToolResult(call.id, notebook.offer(call.input.str("fact").orEmpty())) }
-                    else -> Part.ToolResult(call.id, "There is no such tool.", isError = true)
+                    else -> skill(call.name, call.input).let { r ->
+                        repeatable = false
+                        if (r?.picture != null) read = true
+                        Part.ToolResult(call.id, r?.text ?: "There is no such tool.", r?.picture, isError = r == null)
+                    }
                 }
                 results += result
             }
@@ -244,7 +253,7 @@ class Agent(
         var heard = false
         for (pause in if (patient) WAITS else emptyList()) {
             try {
-                return llm.ask(Request(Prompts.AGENT, messages, Tools.ALL)) { heard = true; human.hear(it) }
+                return llm.ask(Request(Prompts.AGENT, messages, tools)) { heard = true; human.hear(it) }
             } catch (e: LlmException) {
                 // Once words have been spoken, trying again would say them twice.
                 if (!e.retryable || heard) throw e
@@ -252,7 +261,7 @@ class Agent(
                 delay(pause)
             }
         }
-        return llm.ask(Request(Prompts.AGENT, messages, Tools.ALL), human::hear)
+        return llm.ask(Request(Prompts.AGENT, messages, tools), human::hear)
     }
 
     /** Waits for the owner to unlock the phone. False if they don't. */

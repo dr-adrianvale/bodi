@@ -15,6 +15,18 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
@@ -26,6 +38,7 @@
         <package android:name="com.whatsapp.w4b" />
         <!-- So a notification can be read out with its app's name. -->
         <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
+        <intent><action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" /></intent>
     </queries>
 
     <application
@@ -53,6 +66,14 @@
 
         <activity android:name=".ProveActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:theme="@style/Theme.Bodi.Clear" />
 
+        <!-- The assistant button, on a headset or on the phone. -->
+        <activity android:name=".SummonActivity" android:exported="true" android:taskAffinity="" android:excludeFromRecents="true" android:noHistory="true" android:theme="@style/Theme.Bodi.Clear">
+            <intent-filter><action android:name="android.intent.action.ASSIST" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.VOICE_COMMAND" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+        </activity>
+
+        <activity android:name=".LightActivity" android:exported="false" android:taskAffinity="" android:excludeFromRecents="true" android:theme="@style/Theme.Bodi.Clear" />
+
         <service android:name=".WakeService" android:exported="false" android:foregroundServiceType="microphone" />
 
         <service android:name=".BodiService" android:exported="false" android:label="@string/app_name" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -68,6 +89,9 @@
         <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="mediaProjection" />
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".CalendarReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.EVENT_REMINDER" /><data android:scheme="content" /></intent-filter>
+        </receiver>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>

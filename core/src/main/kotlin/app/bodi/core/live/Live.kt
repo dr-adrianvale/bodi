@@ -7,6 +7,7 @@ import app.bodi.core.agent.Tools.str
 import app.bodi.core.reflex.Intent
 import app.bodi.core.reflex.Reflex
 import app.bodi.core.safety.Untrusted
+import app.bodi.core.skill.Skills
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -80,7 +81,7 @@ interface Hands {
     fun locked(): Boolean
     fun log(asked: String, answer: String)
 
-    class Result(val text: String, val picture: Picture? = null, /** It was tried and did not work, though another way might. */ val stuck: Boolean = false)
+    class Result(val text: String, val picture: Picture? = null, /** It was tried and did not work, though another way might. */ val stuck: Boolean = false, /** To be played first, before the model speaks. */ val sound: ByteArray? = null)
 }
 
 /**
@@ -526,7 +527,12 @@ class Live(
             "answered" -> running += scope.launch { answered(c) }
             // These touch neither the screen nor the user, so they never wait behind something slow.
             "watch" -> { val on = (call.input["on"] as? JsonPrimitive)?.booleanOrNull != false; watchUntil = if (on) clock() + ((call.input["minutes"] as? JsonPrimitive)?.intOrNull ?: 5).coerceIn(1, 15) * 60_000L else 0; eyes.forget(); reply(c, if (on) LiveTools.WATCHING else "You have stopped watching.") }
-            in ASIDE -> running += scope.launch { reply(c, runCatching { hands.use(call.name, call.input).text }.getOrElse { if (it is CancellationException) throw it; "That did not work." }) }
+            in ASIDE -> running += scope.launch {
+                val r = runCatching { hands.use(call.name, call.input) }.getOrElse { if (it is CancellationException) throw it; Hands.Result("That did not work.") }
+                r.picture?.let { wire?.picture(it); delay(PICTURE_MS) }
+                if (!aside && !over) r.sound?.let { stage.play(it); stage.ended() }
+                reply(c, r.text)
+            }
             else -> begin(c)
         }
         running.removeAll { it.isCompleted }
@@ -742,7 +748,7 @@ class Live(
         const val OVERHEAR_MS = 3_000L
         const val LAG_MS = 1_000L
         val USES = setOf("act", "read_screen", "look", "message", "teach")
-        val ASIDE = setOf("remind", "keep_track", "learned", "web")
+        val ASIDE = setOf("remind", "keep_track", "learned", "web") + Skills.NAMES - Skills.ASKS
         /** Times it is sent back to try again for one request. */
         const val URGES = 2
         /** Nothing more needs to be said about these. */

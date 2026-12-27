@@ -23,6 +23,7 @@ import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -37,6 +38,7 @@ import app.bodi.core.Bodi
 import app.bodi.core.Body
 import app.bodi.core.Contact
 import app.bodi.core.Device
+import app.bodi.core.assist.Missed
 import app.bodi.core.assist.Note
 import app.bodi.core.assist.VoiceChoice
 import app.bodi.core.assist.Voices
@@ -104,10 +106,15 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private val screenChanged = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             screenOn = i.action != Intent.ACTION_SCREEN_OFF
+            if (!screenOn) lit = false
             // Whatever was on the card is not for whoever picks the phone up next.
             if (!screenOn && !talking && bodi?.busy != true) { overlay?.clear(); if (live == null) overlay?.rest() }
             arm()
         }
+    }
+    /** Earbuds came out. What was going into the owner's ears must not carry on out loud. */
+    private val pulledOut = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { voice?.hush(); ears?.hush() }
     }
     /** Runs once the words have stood still for a moment, well before the recogniser is sure the sentence is over. */
     private var soFar = ""
@@ -118,13 +125,14 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         val o = Overlay(this, this).also { overlay = it }
         val p = AndroidPhone(this) { photo, block -> withContext(Dispatchers.Main) { o.aside(photo, block) } }.also { phone = it }
         voice = Voice(this, this)
-        bodi = Bodi(scope, p, this, app.store, app.settings::llm, privateApps, WebLookup(), moments)
+        bodi = Bodi(scope, p, this, app.store, app.settings::llm, privateApps, WebLookup(), moments, connections = app.connections)
         accessibilityButtonController.registerAccessibilityButtonCallback(shortcut)
         scope.launch { runCatching { p.learnApps() } }
         val changed = IntentFilter().apply { addAction(Intent.ACTION_PACKAGE_ADDED); addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_CHANGED); addDataScheme("package") }
         ContextCompat.registerReceiver(this, appsChanged, changed, ContextCompat.RECEIVER_NOT_EXPORTED)
         ContextCompat.registerReceiver(this, screenChanged, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
-        wake = WakeListener(this, ::calledBy) { main.postDelayed({ arm() }, 5_000) }
+        ContextCompat.registerReceiver(this, pulledOut, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+        wake = WakeListener(this, { buds.linked }, ::calledBy) { main.postDelayed({ arm() }, 5_000) }
         print = settings.voicePrint
         running = this
         main.post { keepMicrophone(); keepArmed.run() }
@@ -150,11 +158,11 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun onDestroy() {
         running = null
         main.removeCallbacksAndMessages(null)
-        runCatching { unregisterReceiver(appsChanged); unregisterReceiver(screenChanged) }
+        runCatching { unregisterReceiver(appsChanged); unregisterReceiver(pulledOut); unregisterReceiver(screenChanged) }
         wake?.stop(); WakeService.set(this, false)
         accessibilityButtonController.unregisterAccessibilityButtonCallback(shortcut)
         quiet(false)
-        live?.end(); scope.cancel(); voice?.close(); overlay?.close()
+        live?.end(); scope.cancel(); voice?.close(); overlay?.close(); buds.unlink(); if (upright.isHeld) upright.release()
         super.onDestroy()
     }
 
@@ -164,6 +172,8 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         val v = voice ?: return
         if (lender.lent) { bodi?.noteDone(); return }
         if (samples != null) { samples = null; return speak("Okay, let's do that another time.") }
+        // Anyone could have tapped it.
+        vouch = false
         overlay?.wake(); tidyIn(TIDY)
         when {
             live != null -> hangUpLive()
@@ -196,7 +206,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         overlay?.clear(); overlay?.status("One moment")
         // The microphone is kept open from "Hey Bodi" until this one is, so no word is lost in between.
         val mine = LiveVoice(this, { live?.hear(it) }, started = { wake?.stop() }, deaf = { overlay?.status("I can't hear anything. Another app may be using the microphone.") },
-            owner = print, whose = { WakeListener.models(this).print(it) }).also { ears = it }
+            owner = print, whose = { WakeListener.models(this).print(it) }, buds = buds).also { ears = it }
         // The voice that said "Hey Bodi" has been checked already.
         if (called) mine.trust()
         sharing = false
@@ -204,7 +214,10 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         live = bodi?.converse(line, stage, settings.liveVoice, place?.takeIf { SystemClock.uptimeMillis() - it.second < PLACE_MS }?.first)
         // It could not even begin, and has said so.
         if (ears !== mine) { live = null; return }
+        mood()
         mine.start()
+        // The phone may be in a bag, where its own microphone hears little. Android moves the sound over once theirs is open.
+        if (settings.handsFree && buds.there && !buds.linked) { reaching = false; buds.link(firmly = true) {} }
         watchVoices.run()
     }
 
@@ -228,7 +241,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         override val playing get() = ears?.playing == true
         // An app can keep a silent player open for hours, and that must not cost the owner their spoken yes.
         override val othersPlaying get() = ears?.othersPlaying == true
-        override fun heard(words: String) { overlay?.status("You: $words") }
+        override fun heard(words: String) { if (!hidden) overlay?.status("You: $words") }
         override fun overhear(on: Boolean): String? {
             val e = ears ?: return "Not now."
             if (on && lender.lent) return "Not now. Another app is recording them."
@@ -238,7 +251,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
             return null
         }
         override fun overheard(words: String) = this@BodiService.heard(words)
-        override fun said(words: String, first: Boolean) { overlay?.text(if (first) words.trimStart() else words, !first) }
+        override fun said(words: String, first: Boolean) { if (!hidden) overlay?.text(if (first) words.trimStart() else words, !first) }
         override fun open() {
             overlay?.status(if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) "Your volume is off, so you won't hear me" else "I'm listening")
             chime(false)
@@ -253,7 +266,9 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
             live?.carryOver?.let { place = it to SystemClock.uptimeMillis() }
             live = null; asking = false
             ears?.let { if (it.gaps > 0) note("the voice ran dry ${it.gaps} times") }
-            ears?.stop(); ears = null
+            ears?.stop(); ears = null; vouch = false
+            // Otherwise it is kept for the next "Hey Bodi", or closed there.
+            if (buds.acting) { buds.unlink(); voice?.through(false) }
             if (problem != null) {
                 restUntil = SystemClock.uptimeMillis() + REST_MS
                 overlay?.text(problem, false); quiet(true); voice?.say(problem)
@@ -280,6 +295,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private val watchVoices: Runnable = Runnable {
         val e = ears ?: return@Runnable
         if (sharing) share(e.playing)
+        buds.check()
         mood(); overlay?.level(if (e.playing) e.loudness * 4 else e.level * 6)
         main.postDelayed(watchVoices, 60)
     }
@@ -324,7 +340,9 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private fun mood() {
         val v = voice ?: return
         arm()
-        overlay?.keepAwake(bodi?.busy == true || live != null)
+        // A screen that Bodi lit in a bag goes dark again by itself.
+        overlay?.keepAwake(bodi?.busy == true || live != null && !lit)
+        stayUp(live != null || talking || bodi?.busy == true)
         overlay?.mood(when {
             live != null -> if (ears?.playing == true) Mood.SPEAKING else if (bodi?.busy == true) Mood.WORKING else Mood.LISTENING
             v.speaking -> Mood.SPEAKING; v.listening -> Mood.LISTENING; bodi?.busy == true -> Mood.WORKING; else -> Mood.IDLE
@@ -337,7 +355,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         if (live != null || v.speaking || v.listening || samples != null) return mood()
         // Without a microphone, or while typing, the card and its buttons are enough.
         if ((talking || asking) && micAllowed() && v.canListen && overlay?.typing != true) startListening()
-        else { quiet(false); ListenService.pause(false); mood(); tidyIn(TIDY) }
+        else { quiet(false); ListenService.pause(false); if (bodi?.busy != true) vouch = false; mood(); tidyIn(TIDY) }
     }
 
     override fun onWords(text: String) { main.removeCallbacks(settled); silences = 0; overlay?.status(null); overlay?.clear(); bodi?.hear(text); main.postDelayed({ next() }, 60) }
@@ -365,7 +383,8 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun stop() { if (lender.lent) { bodi?.noteDone(); return }; bodi?.stop(); tidyIn(1500) }
     override fun answer(yes: Boolean) { if (live != null) { bodi?.answer(yes); return }; voice?.stopListening(); bodi?.answer(yes); main.postDelayed({ next() }, 60) }
     override fun typingStarted() { talking = false; voice?.stopListening(); mood() }
-    override fun typed(text: String) { live?.let { overlay?.status("You: $text"); return it.type(text) }; overlay?.wake(); overlay?.status(null); overlay?.clear(); bodi?.hear(text); tidyIn(TIDY) }
+    // On a locked phone only the owner's voice counts, and fingers have none.
+    override fun typed(text: String) { if (hidden) return; live?.let { overlay?.status("You: $text"); return it.type(text) }; overlay?.wake(); overlay?.status(null); overlay?.clear(); bodi?.hear(text); tidyIn(TIDY) }
 
     // ---- "Hey Bodi" ------------------------------------------------------------------------
 
@@ -378,18 +397,25 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         if (lent) return w.stop()
         w.letGo()
         val learning = samples != null && !v.speaking
-        val waiting = settings.heyBodi && print != null && samples == null && (screenOn || settings.heyWhenScreenOff) && audio.mode in FREE
+        val called = SystemClock.uptimeMillis() < summonedUntil
+        val waiting = settings.heyBodi && print != null && samples == null && (screenOn || settings.heyWhenScreenOff || called) && !inCall
+        // Their microphone stops music, so it stays closed while any plays, and while the phone is in their hand.
+        val throughBuds = waiting && settings.handsFree && (!screenOn || called) && (!audio.isMusicActive || buds.linked && v.speaking)
+        if (throughBuds) reachBuds() else if ((buds.linked || reaching) && !talking && !v.speaking) { reaching = false; buds.unlink(); v.through(false); w.stop() }
         if (micAllowed() && (learning || waiting)) w.start() else w.stop()
     }
 
     /** Nothing says when a phone call has ended or another app has let go of the microphone, so look now and then. */
     // WhatsApp may use a headset the way a call does while it records a voice note.
-    private val keepArmed: Runnable = Runnable { if (audio.mode !in FREE && !(lender.lent && audio.mode == AudioManager.MODE_IN_COMMUNICATION)) live?.end(); arm(); main.postDelayed(keepArmed, 3_000) }
+    private val keepArmed: Runnable = Runnable { if (inCall && !(lender.lent && audio.mode == AudioManager.MODE_IN_COMMUNICATION)) live?.end(); buds.check(); arm(); main.postDelayed(keepArmed, 3_000) }
+    private val inCall get() = audio.mode.let { it !in FREE && !(buds.acting && it == AudioManager.MODE_IN_COMMUNICATION) }
 
     private fun keepMicrophone() = WakeService.set(this, settings.heyBodi && print != null && micAllowed())
 
     /** How often it has answered to its name, and whether it has finished speaking. For tests. */
     internal var answered = 0
+    @Volatile private var lastSaid = ""
+    internal fun lastAnswer() = lastSaid
     internal val quiet get() = live == null && voice?.speaking != true && !talking && bodi?.busy != true
 
     /** Someone said "Hey Bodi". */
@@ -407,7 +433,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
                 answered++
                 if (live != null) return
                 v.hush(); overlay?.wake(); tidyIn(TIDY); chime(settings.voiceOnly || settings.line() == null)
-                talking = true; silences = 0
+                talking = true; silences = 0; vouch = true; summonedUntil = 0
                 begin(called = true)
             }
         }
@@ -479,10 +505,88 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     fun heySettingsChanged() { keepMicrophone(); arm() }
 
     /** A lock that only needs a swipe keeps nobody out, so it does not count. */
-    override fun locked() = getSystemService(KeyguardManager::class.java).isDeviceLocked
+    override fun locked() = guard.isDeviceLocked
     override var voiceOnly: Boolean
         get() = settings.voiceOnly
         set(v) { settings.voiceOnly = v; if (v) settings.heyWhenScreenOff = true; arm() }
+
+    // ---- With the phone put away ---------------------------------------------------------------
+
+    private val buds by lazy { Earbuds(this) }
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private val guard by lazy { getSystemService(KeyguardManager::class.java) }
+    /** The owner's own voice opened this conversation. */
+    internal var vouch = false
+    override val vouched get() = vouch && settings.handsFree
+    override val dark get() = !power.isInteractive || guard.isKeyguardLocked
+    /** What is said is for the owner's ears, and a locked screen can be seen by anyone. */
+    private val hidden get() = vouched && locked()
+    override val seesNotes get() = NotesService.waiting(this) != null
+    private var lit = false
+
+    override suspend fun wakeUp(): Boolean = withContext(Dispatchers.Main) {
+        if (locked()) return@withContext false
+        if (dark) { lit = !power.isInteractive || lit; LightActivity.light(this@BodiService) }
+        // The app behind it needs a moment to come back.
+        (!dark).also { if (it && lit) delay(400) }
+    }
+
+    /** Without this the processor sleeps in the middle of a sentence once the screen is off. */
+    private val upright by lazy { power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bodi:talking").apply { setReferenceCounted(false) } }
+    private fun stayUp(on: Boolean) { if (on != upright.isHeld) if (on) upright.acquire(30 * 60_000L) else upright.release() }
+
+    private var reaching = false
+    private var reachAgain = 0L
+    private fun reachBuds() {
+        if (reaching || buds.linked || SystemClock.uptimeMillis() < reachAgain || !buds.there) return
+        reaching = true
+        buds.link(firmly = false) { ok ->
+            reaching = false
+            if (!ok) reachAgain = SystemClock.uptimeMillis() + 60_000
+            // Started again, now that it can hear through them.
+            if (live == null && voice?.listening != true) { voice?.through(ok); wake?.stop(); arm() }
+        }
+    }
+
+    private var summonedUntil = 0L
+    /** The button on a headset. Anyone can press it, so on a locked phone it only makes Bodi listen for the owner. */
+    fun summoned() {
+        if (!locked() || live != null) return orbTapped()
+        if (print == null || !settings.heyBodi) return speak("Unlock your phone first, or teach me your voice in Bodi's settings.")
+        summonedUntil = SystemClock.uptimeMillis() + 15_000
+        chime(true); arm()
+    }
+
+    /** Says something only the owner should hear. Without earbuds it stays silent, unless they never look at the screen. */
+    fun whisper(text: String) { if (!inCall && (buds.private() || settings.voiceOnly && !locked())) remindAloud(text) }
+
+    private val news = ArrayList<Note>()
+    private val told = LinkedHashMap<String, String>()
+    private val tellNews: Runnable = Runnable {
+        if (news.isEmpty()) return@Runnable
+        if (live != null || talking || voice?.speaking == true || bodi?.busy == true || lender.lent || inCall) { again(); return@Runnable }
+        val all = Missed.messages(news.toList(), privateApps); news.clear()
+        if (all.isEmpty() || !buds.private()) return@Runnable
+        val more = all.size - 2
+        speak(all.take(2).joinToString(" ") { "${it.app}: ${Missed.message(it)}" } + if (more > 0) " And $more more." else "")
+    }
+    private fun again() { main.removeCallbacks(tellNews); main.postDelayed(tellNews, 4_000) }
+
+    /** A message has just come in. */
+    fun arrived(n: Note) {
+        // Apps post the same one again and again as they update it.
+        if (told[n.title + n.packageName] == n.text) return
+        told[n.title + n.packageName] = n.text; if (told.size > 50) told.remove(told.keys.first())
+        if (!buds.private()) return
+        news.removeAll { it.key == n.key }; news.add(0, n); while (news.size > 20) news.removeAt(news.lastIndex)
+        main.removeCallbacks(tellNews); main.postDelayed(tellNews, 1_500)
+    }
+
+    override val abilities by lazy {
+        Talents(this, scope, ask = { if (!dark) MainActivity.askFor(this, it) }, calling = { buds.unlink(); voice?.through(false) }) { words ->
+            Notify.post(this, 77, App.FINDINGS, "From Bodi", words); remindAloud(words)
+        }
+    }
 
     // ---- Calls -----------------------------------------------------------------------------
 
@@ -522,11 +626,11 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
             live?.let { if (text.isNotBlank()) it.tell(text); return@post }
             // It would end up in the voice note, so it is only shown.
             if (lender.lent) { if (text.isNotBlank()) overlay?.text(text, more); return@post }
-            if (text.isNotEmpty()) quiet(true)
+            if (text.isNotEmpty()) { quiet(true); lastSaid = text }
             when {
-                more -> { v.stream(text); if (text.isNotEmpty()) overlay?.text(text, true) }
+                more -> { v.stream(text); if (text.isNotEmpty() && !hidden) overlay?.text(text, true) }
                 text.isEmpty() -> v.hush()
-                else -> { overlay?.text(text, false); v.say(text) }
+                else -> { if (!hidden) overlay?.text(text, false); v.say(text) }
             }
             mood()
         }
@@ -535,7 +639,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun status(text: String?) { main.post { if (text != null || live == null) overlay?.status(text); mood(); if (text == null) next() } }
     override fun showQuestion(question: String?, yesNo: Boolean) {
         main.post {
-            asking = question != null; askingYesNo = asking && yesNo; overlay?.question(question, yesNo)
+            asking = question != null; askingYesNo = asking && yesNo; overlay?.question(question?.takeUnless { hidden }, yesNo)
             // A video that started since is asked to pause, so that a spoken yes can only be theirs.
             if (askingYesNo && live != null && stage.othersPlaying) { quiet(false); quiet(true) }
         }
@@ -580,7 +684,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     override fun hasWhatsApp() = AndroidPhone.whatsApp(packageManager) != null
 
     override fun waiting(): List<Note>? = NotesService.waiting(this) ?: null.also {
-        startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!dark) startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     @SuppressLint("Recycle")

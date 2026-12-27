@@ -27,6 +27,12 @@ sealed interface Intent {
     /** A question whose answer they may have told Bodi before. */
     data class Recall(val question: String) : Intent
     data object ReadMessages : Intent
+    /** Whether anything is unread, perhaps only in [app]. */
+    data class Unread(val app: String?) : Intent
+    data class Agenda(val day: String) : Intent
+    data class PlayMusic(val what: String) : Intent
+    /** Bodi FM. */
+    data object RadioShow : Intent
     /** To [who], or to the newest message. */
     data class Reply(val who: String?, val text: String) : Intent
     data class Call(val who: String) : Intent
@@ -104,6 +110,11 @@ object Reflex {
     private val VOICE_ONLY = rx("(?:turn |switch )?(on|off) voice[ -]only(?: mode)?|(?:turn |switch )?voice[ -]only(?: mode)? (on|off)|(start|use|stop)(?: using)? voice[ -]only(?: mode)?")
     private val CANT_SEE = rx("i(?:'?m| am) blind|i can(?:'?t|not) see(?: (?:the|my) screen)?")
     private val MESSAGES = rx("(?:read|check)(?: me)?(?: my| the)?(?: new| unread| latest)? (?:messages|texts|whatsapps?)")
+    private const val APP = "(whatsapp|telegram|messenger|instagram|signal|snapchat|sms|messages|gmail)"
+    private val UNREAD = rx("(?:check )?(?:if |whether )?(?:do i have|have i got|i have|are there|is there|any)(?: any)?(?: new| unread)* (?:messages?|texts?|chats?)(?: (?:on|in|from) (?:my )?$APP)?|(?:check|read)(?: me)?(?: my)?(?: new| unread)* (?:messages?|chats?) (?:on|in|from) (?:my )?$APP|(?:check|any)(?: my)?(?: new| unread)* $APP(?: messages?| chats?)?(?: for (?:new |unread )?messages?)?")
+    private val AGENDA = rx("(?:what(?:'?s| is| do i have)|read(?: me)?|check)(?: on)?(?: my)? (?:calendar|schedule|agenda|appointments|events|plans?)(?: (?:for|on))?(?: (today|tomorrow|tonight|(?:this |next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)))?|what do i have (?:on )?(today|tomorrow)")
+    private val MUSIC = rx("(pause|resume|stop|play|unpause)(?: the| my)? (?:music|song|track|podcast)|(next|skip|previous|last)(?: this| the)? (?:song|track)|what(?:'?s| is) (playing|this song)(?: now)?|(skip) this song")
+    private val SHOW = rx("(?:play |start |put on )?(?:my (?:radio )?show|bodi fm|the bodi show|bodi radio)|brief me|(?:give me )?my (?:morning )?briefing")
     private val REPLY = rx("(?:reply|respond|answer)(?: to (.{1,40}?))?(?:,? (?:saying|to say|with|that says|and say)|:) (.{1,1000})")
     private val CALL = rx("(?:call|phone|ring|dial)(?: up)? (?!me\\b|an? |it\\b|this\\b|that\\b)(.{1,40}?)(?: on the phone)?")
     private val ANSWER = rx("(?:answer|pick up)(?: (?:it|the (?:phone|call)))?|accept the call")
@@ -187,6 +198,7 @@ object Reflex {
             has(SCAM) -> return Intent.ScamCheck
             has(SAVED) -> return Intent.WhatDidISave
             has(WHO) -> return Intent.WhoToCheckOn
+            has(SHOW) -> return Intent.RadioShow
             has(MISSED) -> return Intent.WhatDidIMiss
             has(MESSAGES) -> return Intent.ReadMessages
             has(ANSWER) -> return Intent.AnswerCall
@@ -228,6 +240,9 @@ object Reflex {
                 },
             )
         }
+        UNREAD.matchEntire(s)?.let { m -> return Intent.Unread(m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.lowercase()?.takeUnless { it == "messages" || it == "sms" }) }
+        AGENDA.matchEntire(s)?.let { m -> return Intent.Agenda(m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.lowercase()?.removePrefix("this ") ?: "today") }
+        MUSIC.matchEntire(s)?.let { m -> return Intent.PlayMusic(when (m.groupValues.drop(1).first { it.isNotEmpty() }.lowercase()) { "pause", "stop" -> "pause"; "resume", "play", "unpause" -> "play"; "next", "skip" -> "next"; "previous", "last" -> "previous"; else -> "what" }) }
         TORCH.matchEntire(s)?.let { m -> return Intent.Torch(m.groupValues.drop(1).first { it.isNotEmpty() }.equals("on", true)) }
         VOLUME.matchEntire(s)?.takeIf { " " in s || "er" in s }?.let { m -> return Intent.Volume(m.groupValues[1].lowercase() in setOf("up", "louder")) }
         TIMER.matchEntire(s)?.let { m ->

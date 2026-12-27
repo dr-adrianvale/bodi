@@ -135,6 +135,8 @@ class PhoneTest {
         shell("cmd notification allow_listener app.bodi/app.bodi.NotesService")
         try {
             waitFor("the message", 30_000) { if ("Are you home" !in card()) { ask("read my messages"); SystemClock.sleep(1500) }; "Are you home" in card() }; photo("message")
+            ask("do I have any unread messages"); waitFor("the same without opening anything") { "Are you home" in card() }; ask("do I have any unread messages on WhatsApp"); waitFor("none there") { "No unread messages in whatsapp" in card() }
+            ask("read my messages"); waitFor("the message again") { "Are you home" in card() }
             assertTrue(card(), "Reply" in card())
             ask("reply"); waitFor("the question") { "What should I say" in card() }
             ask("nearly there"); waitFor("the check") { "Send “nearly there”" in card() }
@@ -150,7 +152,15 @@ class PhoneTest {
             ask("what do you remember about me"); waitFor("a refusal") { "Unlock your phone first" in card() }; SystemClock.sleep(500); photo("locked")
             assertTrue("the card must not cover the keypad", overlays().maxBy { it.first.width() }.first.bottom < context.displaySize().y / 2)
             ask("what time is it"); waitFor("the time") { "It's" in card() }
-        } finally { 
+            // The owner's voice is enough for some of it, if they chose that. The words themselves stay off the locked screen.
+            val service = BodiService.running!!; App.of(context).settings.handsFree = true
+            shell("input keyevent KEYCODE_SLEEP"); waitFor("the dark") { service.dark }
+            test.runOnMainSync { service.vouch = true; service.onWords("what's on my calendar today") }; waitFor("the answer", 20_000) { "calendar" in service.lastAnswer() }
+            assertTrue(card(), "calendar" !in card())
+            test.runOnMainSync { service.vouch = true; service.onWords("open settings") }; waitFor("a refusal", 20_000) { "Unlock your phone first" in service.lastAnswer() }
+            test.runOnMainSync { service.vouch = false; service.onWords("play my show") }; waitFor("a refusal without the voice", 20_000) { "Unlock your phone first" in service.lastAnswer() }
+        } finally {
+            App.of(context).settings.handsFree = false; test.runOnMainSync { BodiService.running!!.vouch = false }
             waitFor("the phone to unlock", 60_000) {
                 if (BodiService.running!!.locked()) { shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard"); SystemClock.sleep(1500); shell("input text 1234"); shell("input keyevent KEYCODE_ENTER"); SystemClock.sleep(1500) }
                 !BodiService.running!!.locked()
@@ -158,6 +168,70 @@ class PhoneTest {
             shell("locksettings clear --old 1234")
             shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1000)
         }
+    }
+
+    @Test fun worksWithTheScreenOff() {
+        val service = BodiService.running!!
+        shell("input keyevent KEYCODE_SLEEP"); waitFor("the dark") { service.dark }
+        ask("what's on my calendar tomorrow"); waitFor("an answer in the dark") { "alendar" in service.lastAnswer() }; assertTrue("nothing lit the screen", service.dark)
+        ask("open settings"); Log.i(TAG, "from a dark screen to Settings: " + timed { waitFor("Settings", 20_000) { !service.dark && front().contains("settings") } } + " ms"); photo("woken")
+    }
+
+    @Test fun theCalendarIsReadAndAddedTo() {
+        for (p in listOf("READ_CALENDAR", "WRITE_CALENDAR")) shell("pm grant app.bodi android.permission.$p")
+        fun mine(u: android.net.Uri) = u.buildUpon().appendQueryParameter(android.provider.CalendarContract.CALLER_IS_SYNCADAPTER, "true").appendQueryParameter("account_name", "test").appendQueryParameter("account_type", android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL).build()
+        val calendars = mine(android.provider.CalendarContract.Calendars.CONTENT_URI)
+        context.contentResolver.insert(calendars, android.content.ContentValues().apply {
+            put("account_name", "test"); put("account_type", android.provider.CalendarContract.ACCOUNT_TYPE_LOCAL); put("name", "test"); put("calendar_displayName", "Test"); put("calendar_color", 0); put("calendar_access_level", 700); put("ownerAccount", "test"); put("visible", 1); put("sync_events", 1)
+        })
+        try {
+            val can = BodiService.running!!.abilities; val at = (System.currentTimeMillis() / 60_000 + 2) * 60_000
+            assertEquals(true, can.add(app.bodi.core.skill.Appointment("Dentist", at, at + 3_600_000, place = "Osu"), 1))
+            waitFor("it to be there") { can.appointments(at - 1000, at + 1000)!!.any { it.title == "Dentist" && it.from == at && it.place == "Osu" } }
+            assertTrue("not on another day", can.appointments(at + 86_400_000, at + 90_000_000)!!.none { it.title == "Dentist" })
+        } finally { context.contentResolver.delete(calendars, "account_name = 'test'", null) }
+    }
+
+    @Test fun editsTheUsersOwnVideosAndPhotos() = kotlinx.coroutines.runBlocking<Unit> {
+        for (p in listOf("READ_MEDIA_VIDEO", "READ_MEDIA_IMAGES", "READ_EXTERNAL_STORAGE")) shell("pm grant app.bodi android.permission.$p")
+        val resolver = context.contentResolver; val videos = android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI; val photos = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        fun add(to: android.net.Uri, name: String, type: String, folder: String, bytes: ByteArray) { resolver.insert(to, android.content.ContentValues().apply { put("_display_name", name); put("mime_type", type); put("relative_path", folder) })!!.let { u -> resolver.openOutputStream(u)!!.use { it.write(bytes) } } }
+        fun newest(of: android.net.Uri): Triple<android.net.Uri, String, Int> = resolver.query(of, arrayOf("_id", "relative_path"), null, null, "_id DESC")!!.use { c -> c.moveToFirst(); Triple(android.content.ContentUris.withAppendedId(of, c.getLong(0)), c.getString(1), c.count) }
+        suspend fun make(s: app.bodi.core.skill.Studio): app.bodi.core.skill.Made { var made: app.bodi.core.skill.Made? = null; Log.i(TAG, "${s.of} ${s.make}: " + timed { kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) { made = BodiService.running!!.abilities.make(s) } } + " ms, ${made?.words}"); return made!! }
+        val K = app.bodi.core.skill.Studio.Kind.VIDEO; val P = app.bodi.core.skill.Studio.Kind.PHOTO
+
+        for (n in 1..3) { val b = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.rgb(90 * n - 60, 160, 240 - 70 * n)) }; val o = java.io.ByteArrayOutputStream(); b.compress(Bitmap.CompressFormat.JPEG, 90, o); add(photos, "test$n.jpg", "image/jpeg", "Pictures", o.toByteArray()); SystemClock.sleep(1100) }
+        fun read(u: android.net.Uri) = resolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+        val before = newest(photos).third
+        make(app.bodi.core.skill.Studio(P, app.bodi.core.skill.Studio.Make.EDIT, shape = app.bodi.core.skill.Studio.Shape.TALL, words = "Sunday vibes", look = app.bodi.core.skill.Studio.Look.GREY))
+        newest(photos).let { (u, folder, all) -> assertEquals(before + 1, all); assertTrue(folder, "Bodi" in folder); val b = read(u); assertEquals(9f / 16, b.width.toFloat() / b.height, .01f); val c = b.getPixel(b.width / 2, b.height / 4); assertEquals("grey", android.graphics.Color.red(c).toFloat(), android.graphics.Color.blue(c).toFloat(), 4f); picture("edited", b) }
+        make(app.bodi.core.skill.Studio(P, app.bodi.core.skill.Studio.Make.COLLAGE, latest = 3)); picture("collage", read(newest(photos).first))
+        assertTrue("3 pages" in make(app.bodi.core.skill.Studio(P, app.bodi.core.skill.Studio.Make.PDF, latest = 3)).words)
+        assertTrue(make(app.bodi.core.skill.Studio(P, app.bodi.core.skill.Studio.Make.LOOK)).picture!!.jpegBase64.length > 500)
+
+        // Something has to move, because a recording of a still screen has hardly a picture in it.
+        val hand = kotlin.concurrent.thread { repeat(6) { shell("input swipe 500 1500 500 700 300"); shell("input swipe 500 700 500 1500 300") } }
+        shell("screenrecord --time-limit 5 --size 720x1280 /sdcard/bodi-test.mp4"); hand.join()
+        val clip = android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("cat /sdcard/bodi-test.mp4")).use { it.readBytes() }; Log.i(TAG, "recorded ${clip.size} bytes")
+        add(videos, "test.mp4", "video/mp4", "Movies", clip); SystemClock.sleep(1100)
+        fun about(u: android.net.Uri) = android.media.MediaMetadataRetriever().run { setDataSource(context, u); val r = Triple(extractMetadata(18)!!.toInt(), extractMetadata(19)!!.toInt(), extractMetadata(9)!!.toLong()); picture("video", getFrameAtTime(500_000)!!); release(); r }
+        make(app.bodi.core.skill.Studio(K, app.bodi.core.skill.Studio.Make.LOOK)).let { assertTrue(it.words, "moments" in it.words); val b = android.util.Base64.decode(it.picture!!.jpegBase64, 0); picture("moments", android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)) }
+        // A busy emulator records less than it was asked to.
+        val long = about(newest(videos).first).third; assertTrue("too short to test with: $long ms", long > 900)
+        val made = make(app.bodi.core.skill.Studio(K, app.bodi.core.skill.Studio.Make.EDIT, from = .5, to = 2.5, speed = 2.0, shape = app.bodi.core.skill.Studio.Shape.SQUARE, words = "Hello from Accra"))
+        assertTrue(made.words, "Done" in made.words || "being made" in made.words); waitFor("the video", 120_000) { "Bodi" in newest(videos).second || "couldn't make" in BodiService.running!!.lastAnswer() }; Log.i(TAG, "then: ${BodiService.running!!.lastAnswer()}")
+        about(newest(videos).first).let { (w, h, ms) -> Log.i(TAG, "made $w x $h, $ms ms"); assertEquals(w, h); val due = ((minOf(2.5, long / 1000.0) - .5) / 2 * 1000).toLong(); assertTrue("$ms ms, not $due", ms in due - 250..due + 400) }
+    }
+
+    private fun picture(name: String, b: Bitmap) = java.io.File(context.getExternalFilesDir(null), "$name.png").outputStream().use { o -> b.compress(Bitmap.CompressFormat.PNG, 90, o); Unit }
+
+    @Test fun teachesASkillAndPlaysTheShow() {
+        ask("play my show"); waitFor("the show", 20_000) { "this is" in card().lowercase() && "FM" in card() && "That's the show" in card() }; photo("show")
+        App.of(context).store.update { it.copy(skills = listOf(app.bodi.core.life.Skill(1, "heading home", "Text Ada that I'm on my way"))) }
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Set up" in appText() || "Just say" in appText() }
+        press("Memory"); waitFor("the skill") { "heading home" in appText() }; press("Remove “heading home”"); waitFor("it to be gone") { App.of(context).store.life.skills.isEmpty() }
+        press("Settings"); waitFor("the settings") { "Bodi's brain" in appText() }; shell("input swipe 500 1600 500 500 500"); waitFor("the new part") { "Phone in your bag" in appText() }; SystemClock.sleep(900); photo("handsfree")
+        repeat(2) { shell("input swipe 500 1600 500 400 500"); SystemClock.sleep(900) }; photo("connections")
     }
 
     @Test fun theOverlayIsSeeThrough() {

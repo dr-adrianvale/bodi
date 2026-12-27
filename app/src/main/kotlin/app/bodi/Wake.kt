@@ -74,7 +74,7 @@ class WakeModels(assets: AssetManager) : Spotter {
  * Holds the microphone while waiting for "Hey Bodi". Sound is looked at a tenth of a second at a time
  * and forgotten: none of it is saved or sent. Call from the main thread.
  */
-class WakeListener(private val context: Context, private val heard: (voice: FloatArray) -> Unit, private val failed: () -> Unit) {
+class WakeListener(private val context: Context, /** Their microphone is only reached the way a call reaches it. */ private val earbuds: () -> Boolean, private val heard: (voice: FloatArray) -> Unit, private val failed: () -> Unit) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var turn = 0
     /** The rest of the sentence goes here once the phrase has been heard. */
@@ -118,7 +118,8 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
         val models = models(context)
         val ear = WakeEar(models)
         val format = AudioFormat.Builder().setSampleRate(WakeEar.RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
-        val mic = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION).setAudioFormat(format).setBufferSizeInBytes(WakeEar.RATE * 2).build()
+        val mic = AudioRecord.Builder().setAudioSource(if (earbuds()) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION).setAudioFormat(format).setBufferSizeInBytes(WakeEar.RATE * 2)
+            .apply { if (Build.VERSION.SDK_INT >= 30) setPrivacySensitive(false) }.build()
         try {
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)

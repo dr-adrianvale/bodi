@@ -75,6 +75,21 @@ class FakeBody : Body {
     val device = ArrayList<Device>(); override fun device(change: Device) = device.add(change); override fun battery() = 41 to true
     var notes: List<app.bodi.core.assist.Note>? = null; override fun waiting() = notes
     val replies = ArrayList<String>(); val calls = ArrayList<String>(); var ringing = false; var isLocked = false; var hey: Boolean? = null; var learning = 0
+    var screenOff = false; var opens = true; var woken = 0; override var vouched = false
+    override val dark get() = isLocked || screenOff
+    override suspend fun wakeUp() = (!isLocked && opens).also { woken++; if (it) screenOff = false }
+    class Can : app.bodi.core.skill.Abilities {
+        var calendar: ArrayList<app.bodi.core.skill.Appointment>? = ArrayList(); val texted = ArrayList<String>(); val whatsappCalls = ArrayList<String>(); val music = ArrayList<String>(); val made = ArrayList<app.bodi.core.skill.Studio>()
+        override var texts = true; override var line = true
+        override fun appointments(from: Long, to: Long, ask: Boolean) = calendar?.filter { it.from < to && it.to > from }
+        override fun add(a: app.bodi.core.skill.Appointment, remindMinutes: Int) = calendar?.add(a)
+        override suspend fun text(number: String, words: String) = texted.add("$number: $words")
+        override suspend fun callOnWhatsApp(who: Contact, video: Boolean) = whatsappCalls.add(who.name)
+        override fun music(what: app.bodi.core.skill.Music) = music.add(what.name)
+        override fun play(what: String) = music.add(what)
+        override suspend fun make(what: app.bodi.core.skill.Studio) = app.bodi.core.skill.Made("Made it.").also { made += what }
+    }
+    val can = Can(); override val abilities get() = can
     override fun reply(to: app.bodi.core.assist.Note, text: String) = (notes.orEmpty().any { it.key == to.key }).also { if (it) replies += "${to.title}: $text" }
     override var sendsOrders = false
     var mayCall = true; var maySeeContacts = true

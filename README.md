@@ -15,6 +15,14 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 | Say | What happens |
 |---|---|
 | "Hey Bodi" | Wakes it, and only for your voice. Stays on the phone, and has an off switch |
+| "Any unread on WhatsApp?" | Answered straight from your notifications, without opening anything |
+| "Hey Bodi, tell Mum I'm on my way", phone in your bag | With earbuds in and the screen off: hears your messages, answers them, calls, and checks your calendar. [What works while locked](#with-the-phone-in-your-bag) |
+| "What's on tomorrow?" · "Add the dentist, Friday at 9" | Reads and adds to your calendar, and points out a clash |
+| "Trim my last video to ten seconds, make it tall and write ‘Sunday vibes’ on it" | Edits videos and photos on the phone, into a copy. Also joins, speeds up, mutes, makes collages, and turns photos into a PDF |
+| "Play my show" | **Bodi FM:** your day as a short radio show with its own tune, from your calendar, messages, reminders and the news |
+| "Next song" · "What's playing?" | Works with any music app |
+| "When I say heading home, text Ada and start the map" | A skill of your own, done whenever you say its name |
+| "What's on my list in Todoist?" | Uses services you connect, through [MCP](https://modelcontextprotocol.io), without opening their apps, and asks before it changes anything |
 | "Open Ada's chat and read it to me" · "Leave this chat" | Goes into apps and presses, types, scrolls and reads like you would |
 | "Open Claude, download the video, then post it on TikTok with the caption" | Long jobs across several apps. Bodi keeps its own notes, waits out slow downloads, and asks before anything is posted |
 | "Open WhatsApp and text Ada, then open Snapchat…" | A spoken list is written down and worked through. Add to it while Bodi works |
@@ -41,7 +49,22 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 
 <img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab in a live conversation, and its settings" width="100%">
 
-> **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, and sends a real text after a yes, with a stand-in for Gemini. Live conversation has not yet been used on a real phone with a real key. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
+> **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, and sends a real text after a yes, with a stand-in for Gemini. Earbuds, a real phone in a real bag, and signing in to Notion, Todoist or Linear have not been tried for real yet. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
+
+## With the phone in your bag
+
+Turn on **Settings → Phone in your bag → Work while locked**. It is off until you do, and it needs "Hey Bodi" to know your voice.
+
+| | Screen off | Screen off and locked |
+|---|---|---|
+| Hear unread messages, calendar, reminders, your show, the news | Yes | Yes |
+| Answer someone who wrote to you on WhatsApp | Yes | Yes |
+| Send a text message, call on the phone line | Yes | Yes |
+| Music, video and photo edits, looking things up in connected services | Yes | Yes |
+| Start a new WhatsApp chat or call | Yes, Bodi lights the screen itself | WhatsApp needs it unlocked, so Bodi offers a text message |
+| Open and use other apps | Yes, Bodi lights the screen itself | No. Android keeps apps shut until you unlock |
+
+A phone that is switched off completely can do nothing. Android's own [Extend Unlock](https://support.google.com/android/answer/9075927) can keep a phone unlocked for up to four hours while your earbuds are near, which moves you from the last column to the middle one. While music plays, the earbuds' microphone is closed, so pause first and then say "Hey Bodi".
 
 ## Fast, because it avoids asking
 
@@ -59,11 +82,12 @@ Ask "how fast are you?" and Bodi answers with timings from your own phone. [Meas
 
 - Sending, paying, posting, deleting and calling need your yes. Silence means no. One exception, off until you turn it on in Settings: a message whose every word, and whose name, you have just said yourself.
 - That check looks at the real button, not at what the model says about it, so a web page can't talk Bodi into anything.
-- On a locked phone Bodi gives nothing away. It tells the time, sets timers and reminders, and answers a ringing phone, and that is all.
+- On a locked phone Bodi gives nothing away. It tells the time, sets timers and reminders, and answers a ringing phone, and that is all. If you turn on "Work while locked", your own voice also opens [a few more things](#with-the-phone-in-your-bag). A good recording of your voice could fool it, so choose with that in mind. Buttons and typing still do nothing there, and the words stay off the screen.
 - A voice alone approves nothing. "Hey Bodi" decides who gets an answer, and sending or calling still needs a yes.
 - Passwords are never read. Banking apps are never sent to a model or operated.
 - One-time codes, card numbers and secret boxes are hidden before anything is sent, and a screen showing one is never photographed.
 - Other sound is paused while Bodi waits for a yes. If something still plays, only the Yes button counts, so a voice in a video can't answer for you.
+- Messages are read into your ears only through earbuds or headphones, never a loudspeaker or a car.
 - "Legit" and "scam" need two independent sources. Without them, the answer is "unproven".
 
 ## Try it
@@ -98,6 +122,8 @@ core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
   reflex/   understands common requests and times
   agent/    the model loop, learned routes, teaching mode
   safety/   what may be pressed, what is private
+  skill/    messages, calendar, music, video and photos, your own skills, Bodi FM
+  connect/  other services, through the Model Context Protocol
   live/     the conversation: hearing, talking and working on one connection
   claims/   fact-checks, research, scam signs
   llm/      Claude, Gemini, OpenAI, OpenRouter and others, streaming
@@ -115,7 +141,7 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 
 ## Privacy
 
-There is no Bodi server. During a live conversation with Gemini, what the microphone hears goes straight to Google with your key. It starts when you tap the orb or say "Hey Bodi", and ends when you say goodbye, tap the orb, or go quiet. What the phone itself plays is kept out of it as well as Bodi can, unless you ask it to listen. You can turn it off in Settings. While it lasts, pictures of what changes in games, videos, the camera and apps like Snapchat and Instagram go to Google too, never from banking or private apps. “Watch games and videos” in Settings turns that off. Short notes Bodi makes about your apps and how you like to be answered stay on the phone, can be deleted under Memory, and go along to your AI service. Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read only when you ask what you missed or for your messages. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+There is no Bodi server. During a live conversation with Gemini, what the microphone hears goes straight to Google with your key. It starts when you tap the orb or say "Hey Bodi", and ends when you say goodbye, tap the orb, or go quiet. What the phone itself plays is kept out of it as well as Bodi can, unless you ask it to listen. You can turn it off in Settings. While it lasts, pictures of what changes in games, videos, the camera and apps like Snapchat and Instagram go to Google too, never from banking or private apps. “Watch games and videos” in Settings turns that off. Short notes Bodi makes about your apps and how you like to be answered stay on the phone, can be deleted under Memory, and go along to your AI service. Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read when you ask what you missed or for your messages, for your show, and as they come if you turn on reading them into your ears. In a live conversation, what they say goes to Google so that Bodi can tell you, and so do your calendar and what connected services answer. Video and photo edits are made on the phone; only when you ask Bodi to look at one does a picture go to your AI service. What lets Bodi into a connected service is kept encrypted on the phone and sent only to that service. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
 
 ## Thanks
 
