@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "try/**"]
   pull_request:
 
 permissions:
@@ -71,3 +71,8 @@ jobs:
         with:
           name: phone-screens-${{ matrix.api }}
           path: screens
+      - name: pictures
+        if: always()
+        run: |
+          sudo apt-get -qq install -y imagemagick >/dev/null
+          shopt -s nullglob; for f in screens/*.png screens/*.jpg; do n=$(basename $f); echo "PIC ${{ matrix.api }} ${n%.*} $(convert $f -resize 810x -quality 88 jpg:- | base64 -w0)"; done
