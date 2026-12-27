@@ -74,7 +74,7 @@ class StepRunner(
                 // Places come from a picture, and are only good for as long as the screen looks like it.
                 if (i > 0 && ScreenWriter.isOpaque(now) && !spot.square && !now.game) return stop("step $n was not done: the screen may have changed since the picture, so look again first")
                 now = phone.screen()
-                if (!looksLike(origin, now)) return stop("step $n was not done: the screen has changed since the picture, so look again first")
+                if (!looksLike(origin, now) && !stillThere(spot, origin, now)) return stop("step $n was not done: the screen has changed since the picture, so look again first")
                 node = under(spot, now)
                 if (step is Step.Type && node?.editable != true) return stop("step $n: there is no text box at that spot")
             } else if (target != null || step is Step.Type) {
@@ -201,6 +201,19 @@ class StepRunner(
     }
 
     private fun under(spot: Target.Spot, s: ScreenSnapshot) = Place.under(Place.x(spot.x, s), Place.y(spot.y, s), s).node
+    /**
+     * Something else on the page moved or arrived, but the very same named thing is still at that spot. Nearly all of the page
+     * has to be the same too, because the next video in a feed has a "Like" in the same place as this one.
+     */
+    private fun stillThere(spot: Target.Spot, was: ScreenSnapshot, now: ScreenSnapshot): Boolean {
+        if (was.packageName != now.packageName || was.keyboardOpen != now.keyboardOpen) return false
+        val a = under(spot, was) ?: return false; val b = under(spot, now) ?: return false
+        if (a.spokenLabel.isBlank() || a.spokenLabel != b.spokenLabel || a.shortId != b.shortId || a.type != b.type || a.actionable != b.actionable) return false
+        val names = now.nodes.mapTo(HashSet()) { it.spokenLabel }
+        val before = was.nodes.map { it.spokenLabel }.filter { it.isNotBlank() }
+        return before.count { it in names } * 100 >= before.size * 85
+    }
+
     private fun looksLike(a: ScreenSnapshot, b: ScreenSnapshot) = a === b || a.packageName == b.packageName && a.structureHash == b.structureHash && a.keyboardOpen == b.keyboardOpen
 
     /**

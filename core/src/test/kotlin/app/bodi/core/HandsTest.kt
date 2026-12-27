@@ -301,4 +301,17 @@ class HandsTest {
         override suspend fun longPress(node: UiNode, on: ScreenSnapshot): Boolean { log += "hold ${node.spokenLabel}"; onHold?.let { now = it() }; return true }
         override suspend fun touch(touch: Touch, on: ScreenSnapshot): Boolean { log += "touch ${touch.x},${touch.y}"; return true }
     }
+
+    @Test fun `a change elsewhere does not stop a press at a place, and the next video does`() = runTest {
+        fun page(vararg more: UiNode) = screen("com.example.app", *(0..9).map { node(it, "Row $it") }.toTypedArray(), *more)
+        suspend fun press(was: ScreenSnapshot, now: ScreenSnapshot, y: Int): BatchResult {
+            val phone = object : Phone by FakePhone(now) { override suspend fun touch(touch: Touch, on: ScreenSnapshot) = true }; return StepRunner(phone, gate, approver = { _, _ -> false }).run(listOf(Step.Tap(Target.Spot(500, y, "row"))), was, "press row 3")
+        }
+        val at = (300 + 3 * 100 + 45) / 2
+        press(page(), page(node(10, "Something new", "Text", click = false)), at).let { assertNull(it.stopped, it.stopped); assertEquals(1, it.done.size) }
+        val moved = screen("com.example.app", *(0..9).map { node(it, "Row $it", y = 400 + it * 100) }.toTypedArray(), node(10, "Something new", y = 300))
+        assertTrue("it is not there any more", "changed since the picture" in press(page(), moved, at).stopped.orEmpty())
+        fun video(who: String, likes: String) = screen("com.example.app", node(0, who, y = 100), node(1, "Song by $who", y = 200), node(2, likes, y = 300), node(3, "Save", y = 600), node(4, "About $who", "Text", click = false, y = 700), *(if (who == "Kofi") arrayOf(node(5, "Follow", y = 800)) else emptyArray()))
+        assertTrue("another video", "changed since the picture" in press(video("Ada", "12"), video("Kofi", "90"), at).stopped.orEmpty())
+    }
 }

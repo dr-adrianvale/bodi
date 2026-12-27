@@ -244,7 +244,7 @@ class PhoneTest {
     }
 
     @Test fun pressesAPlaceSeenInAPicture() = inConversation { m ->
-        shell("am force-stop com.android.settings"); m.on(LiveEvent.Heard("Open settings and go to connected devices")); m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}""")
+        shell("am force-stop com.android.settings"); m.on(LiveEvent.Heard("Open settings and go to connected devices")); m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}"""); SystemClock.sleep(1500)
         m.does("look"); keep(m, "marks")
         val (x, y) = middleOf("Connected devices")
         val page = m.does("act", """{"steps":[{"do":"tap","x":$x,"y":$y,"what":"connected devices"}]}""")
