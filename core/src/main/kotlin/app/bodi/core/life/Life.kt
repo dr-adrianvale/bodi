@@ -23,7 +23,7 @@ data class Saved(
 }
 
 @Serializable
-data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null, /** 0 for once only. */ val everyDays: Int = 0) {
+data class Reminder(val id: Long, val at: Long, val about: String, val savedId: Long? = null, /** 0 for once only. */ val everyDays: Int = 0, /** [about] is something for Bodi to do then, and not to be reminded of. */ val task: Boolean = false, /** What they really said when they set it. */ val said: String = "") {
     /**
      * The next time a repeating one is due, at the same time of day even when the clocks change.
      * Days missed while the phone was off are skipped, not all announced together.
@@ -62,6 +62,9 @@ data class Life(
     val lessons: List<Lesson> = emptyList(),
     /** Skills the user has taught Bodi. */
     val skills: List<Skill> = emptyList(),
+    /** What is to be done whenever something happens, and what has been done about it. */
+    val orders: List<Order> = emptyList(),
+    val handled: List<Handled> = emptyList(),
     /** A long task that was stopped part-way. */
     val unfinished: Unfinished? = null,
 ) {
@@ -118,7 +121,7 @@ class LifeStore(private val file: File) {
 
     /** Unique even when two things are saved in the same millisecond. */
     @Synchronized
-    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + life.lessons.map { it.id } + life.skills.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
+    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + life.lessons.map { it.id } + life.skills.map { it.id } + life.orders.map { it.id } + life.handled.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
 
     private fun load(): Life {
         if (!file.exists()) return Life()

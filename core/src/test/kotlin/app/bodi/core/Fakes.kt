@@ -70,6 +70,7 @@ class FakeBody : Body {
     override fun watchWithMe(on: Boolean) { watching = on }
     override fun schedule(reminder: Reminder) { scheduled += reminder }
     override fun researchSoon() { research++ }
+    val reports = ArrayList<String>(); override fun report(title: String, text: String) { reports += "$title: $text" }
     override fun contacts(name: String) = people.filter { name.lowercase() in it.name.lowercase() }
     override fun hasWhatsApp() = whatsapp
     val device = ArrayList<Device>(); override fun device(change: Device) = device.add(change); override fun battery() = 41 to true
@@ -87,6 +88,7 @@ class FakeBody : Body {
         override suspend fun callOnWhatsApp(who: Contact, video: Boolean) = whatsappCalls.add(who.name)
         override fun music(what: app.bodi.core.skill.Music) = music.add(what.name)
         override fun play(what: String) = music.add(what)
+        var watched: app.bodi.core.skill.Watched? = null; override suspend fun watch(skip: Int) = watched
         override suspend fun make(what: app.bodi.core.skill.Studio) = app.bodi.core.skill.Made("Made it.").also { made += what }
     }
     val can = Can(); override val abilities get() = can

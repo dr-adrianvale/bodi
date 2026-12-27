@@ -23,6 +23,7 @@ object Leave {
         if (SENDS.containsMatchIn(question)) return if (POSTS.containsMatchIn(question)) has(SHARE) else has(TALK) || has(SHARE) || quoted.isNotEmpty() && shares(s, quoted[0]) || names(s, question.substringAfterLast('”'))
         if (question.startsWith("Learn ") || question.startsWith("Shall I remember")) return shares(s, question)
         if (question.startsWith("Shall I learn")) return false
+        if (question.startsWith("From now on")) return has(STANDING)
         if (question.startsWith("Open a page")) return false
         if (question.startsWith("Let ") && !names(s, question.substringBefore('“')) && !shares(s, question)) return false
         if (warning != null && READY.containsMatchIn(warning) || "unnamed button" in question) return has(TALK) || has(SHARE)
@@ -37,6 +38,10 @@ object Leave {
             else -> true
         }
     }
+
+    /** The same for work that goes on while nobody is looking. Asking for money to be earned is not leave to spend it. */
+    fun unattended(said: String, question: String, warning: String? = null) =
+        !(warning != null && "payment" in warning) && !MONEY.containsMatchIn(plain(question)) && given(said, question, warning)
 
     private fun names(said: String, who: String) = plain(who).split(' ').any { it.length > 2 && it !in COMMON && " $it " in said }
     /** Names are often heard a little differently from how they are written. */
@@ -61,6 +66,7 @@ object Leave {
     private val ANYONE = Regex("\\b(?:him|her|them|this|that|it|these|those|everyone|everybody|all|friends?|streaks?|my|reply|respond|answer|back|group|chat|whoever|someone|here|mum|mom|dad|mother|father|brother|sister|wife|husband|son|daughter|boss|aunty?|uncle|cousin|love|babe)\\b")
     private val COMMON = setOf("the", "press", "send", "call", "this", "that", "and", "for", "spot", "looks", "like", "whatsapp", "messages", "message", "next", "you", "in", "on", "to", "let", "does", "with")
     private val TALK = Regex("\\b(?:send|sent|sending|text|message|msg|tell|reply|respond|answer|say|write|whatsapp|dm|ask|let (?:him|her|them|\\p{L}+) know|react|forward|streaks?|snap|check (?:up |in )?(?:on|with)|greet|wish|thank|email|mail|comment)\\b")
+    private val STANDING = Regex("\\b(?:when|whenever|if|every|each|handle|look after|take (?:care|charge|over)|deal with|answer|reply|respond|manage|cover for|tell me|let me know|watch (?:for|out)|until|today|tonight|from now on)\\b")
     private val SHARE = Regex("\\b(?:post|publish|share|upload|tweet|story|status|forward|go live)\\b")
     private val MONEY = Regex("\\b(?:pay|buy|purchase|order|checkout|check out|subscribe|subscription|donate|tip|transfer|withdraw|deposit|bid|bet|wager|stake|book|reserve|top up|recharge|airtime|money|naira|dollars?|pounds?|euros?|cash|start trial|place order|rent)\\b")
     private val LOSES = Regex("\\b(?:delete|remove|erase|trash|bin|clear|discard|reset|uninstall|format|deactivate|close account|forget|get rid of|wipe|clean|unfriend|block|leave|unfollow|report)\\b")

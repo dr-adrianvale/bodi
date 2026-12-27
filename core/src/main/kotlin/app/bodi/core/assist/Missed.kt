@@ -6,7 +6,7 @@ import app.bodi.core.safety.Redactor
 import app.bodi.core.safety.Untrusted
 
 /** A notification waiting on the phone. */
-data class Note(val app: String, val packageName: String, val title: String, val text: String, val at: Long, val fromPerson: Boolean, val key: String = "", /** The app lets it be answered from outside. */ val canReply: Boolean = false, /** Every unread message in this chat, oldest first, if the app gives them. */ val all: List<String> = emptyList(), val group: Boolean = false)
+data class Note(val app: String, val packageName: String, val title: String, val text: String, val at: Long, val fromPerson: Boolean, val key: String = "", /** The app lets it be answered from outside. */ val canReply: Boolean = false, /** Every unread message in this chat, oldest first, if the app gives them. */ val all: List<String> = emptyList(), val group: Boolean = false, val missedCall: Boolean = false)
 
 /** Sums up waiting notifications aloud. Nothing here leaves the phone. */
 object Missed {

@@ -46,6 +46,7 @@ import androidx.media3.transformer.Transformer
 import app.bodi.core.action.Picture
 import app.bodi.core.skill.Made
 import app.bodi.core.skill.Studio
+import app.bodi.core.skill.Watched
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -131,6 +132,23 @@ class Workshop(private val context: Context) {
         val all = grid(shots.map { it.second }, 384, shots.map { say(it.first) })
         return Made("That video is ${say(c.seconds)} long, ${c.wide} by ${c.high}. Here are ${shots.size} moments from it, each marked with its time in seconds.", picture(all))
     }
+
+    /** A whole video taken apart for a model to understand: moments from all through it, and what is said in it. Call off the main thread. */
+    fun watch(skip: Int): Watched = try {
+        val c = clip(newest(Studio(Studio.Kind.VIDEO, Studio.Make.LOOK, skip = skip)).last())
+        val n = (c.seconds / 2).roundToInt().coerceIn(6, SHEETS * SHEET)
+        val times = List(n) { c.seconds * (it + .5) / n }
+        val sheets = read(c.uri) { r ->
+            times.chunked(SHEET).mapNotNull { some ->
+                // Close to the time asked for, not only at the next whole picture, or short videos would show the same one over and over.
+                val shots = some.mapNotNull { t -> r.getScaledFrameAtTime((t * 1e6).toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 480, 480)?.let { t to it } }
+                if (shots.isEmpty()) null else grid(shots.map { it.second }, 384, shots.map { say(it.first) }).let { g -> picture(g).also { g.recycle(); shots.forEach { s -> s.second.recycle() } } }
+            }
+        }
+        if (sheets.isEmpty()) throw NotThere("That video can't be looked at.")
+        val wav = if (c.sound) runCatching { Hearing.wav(context, c.uri) }.getOrNull() else null
+        Watched("A video from their gallery, ${say(c.seconds)} long. Each moment is marked with its time." + if (!c.sound) " It has no sound." else if (wav == null) " Its sound could not be read." else if (c.seconds > Hearing.MOST_S) " Only the first ${Hearing.MOST_S / 60} minutes of its sound are here." else "", sheets, wav)
+    } catch (e: NotThere) { Watched(e.words) }
 
     private suspend fun video(clips: List<Clip>, what: Studio): Made {
         val from = what.from; val first = clips.first()
@@ -291,5 +309,5 @@ class Workshop(private val context: Context) {
 
     private fun say(seconds: Double) = seconds.let { s -> if (s >= 90) "${(s / 60).toInt()} min ${(s % 60).roundToInt()} s" else "${(s * 10).roundToInt() / 10.0} s" }
 
-    private companion object { const val FRAMES = 9; val SMOOTH = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) }
+    private companion object { const val FRAMES = 9; const val SHEET = 9; const val SHEETS = 4; val SMOOTH = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) }
 }

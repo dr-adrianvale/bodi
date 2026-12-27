@@ -87,6 +87,8 @@ interface Hands {
     /** That sentence is over. */
     fun heardOut(by: String) = Unit
     fun stop()
+    /** The conversation is over. What goes on by itself may go on. */
+    fun leave() = stop()
     fun locked(): Boolean
     fun log(asked: String, answer: String)
 
@@ -113,7 +115,7 @@ class Live(
     private var handle: String? = null,
 ) {
     /** A question for the user that some work is waiting on. */
-    private class Question(val text: String, val yesNo: Boolean, /** When it went up on the card. */ val at: Long) {
+    private class Question(val text: String, val yesNo: Boolean, /** When it went up on the card. */ val at: Long, /** It is about something that goes on by itself, so nothing here waits for it. */ val beside: Boolean = false) {
         /** At which event it was first being said aloud, or 0. A "yes" from before that was to something else. */
         var voiced = 0
         /** The model has been told to ask it. */
@@ -280,7 +282,7 @@ class Live(
         if (over) return
         finishTurn()
         over = true
-        if (busy || question != null) { hands.stop(); works.toList().forEach { it.job?.cancel() } }
+        if (busy || question != null) { hands.leave(); works.toList().forEach { it.job?.cancel() } }
         wire?.close(); wire = null
         hush()
         running.toList().forEach { it.cancel() }
@@ -288,15 +290,16 @@ class Live(
     }
 
     /** Work needs an answer from the user. The question goes out as the result of whatever the model asked for. */
-    fun ask(text: String, yesNo: Boolean) {
+    fun ask(text: String, yesNo: Boolean, beside: Boolean = false) {
         // They were asked this aloud a moment ago, for this person and in these words, and said yes. Once is enough.
         val yes = agreed.also { agreed = null }
         if (yesNo && yes != null && clock() - yes.second < AGREED_MS && Assent.covers(yes.first, text) && hands.reply("yes")) return stage.note("already agreed")
         // Whatever is answered next has to be the user's.
         deafen()
         if (leaving) stage.rest(false)
-        val q = Question(text, yesNo, clock())
+        val q = Question(text, yesNo, clock(), beside)
         question = q
+        if (beside) { q.told = true; return tell("The goal being worked on needs them. ${Asks(q).text}") }
         current?.let { news(it, Asks(q)) }
     }
     fun settled() { question = null; lastActive = clock(); if (leaving) stage.rest(true) }
@@ -595,9 +598,9 @@ class Live(
 
     private fun begin(c: Asked) {
         // Asked again for what they have just agreed to, instead of passing on the yes.
-        question?.let { q -> if (saidYes(q) && !stage.othersPlaying) current?.takeIf { it in works }?.let { listen(it, c); question = null; hands.reply("yes"); return } }
+        question?.takeIf { !it.beside }?.let { q -> if (saidYes(q) && !stage.othersPlaying) current?.takeIf { it in works }?.let { listen(it, c); question = null; hands.reply("yes"); return } }
         var before = ""
-        question?.let { q ->
+        question?.takeIf { !it.beside }?.let { q ->
             val asking = current?.takeIf { it in works }
             // They have moved on to something else, and that is not a yes. Making them deal with the question first would only be in their way.
             if (asking == null || q.voiced == 0 || heardAt < q.voiced || same(asking.by, c)) return reply(c, "Not done, because the user has not answered this yet: “${q.text}” Ask them, then call answered. If they want something else instead, call answered with no.")
@@ -664,8 +667,9 @@ class Live(
         val words = c.call.input.str("answer").orEmpty()
         unheard?.let { (_, n) -> unheard = null; if (n is Asks) n.question.told = true; return reply(c, n.text) }
         val q = question
-        val w = current?.takeIf { it in works } ?: return reply(c, "Nothing is waiting for an answer. If it was a yes to something you offered, do that now with its tool. They will not be asked twice.")
-        if (q == null) return listen(w, c)
+        val w = current?.takeIf { it in works && q?.beside != true }
+        if (w == null && q?.beside != true) return reply(c, "Nothing is waiting for an answer. If it was a yes to something you offered, do that now with its tool. They will not be asked twice.")
+        if (q == null) return listen(w!!, c)
         val no = Bodi.isNo(words)
         if (q.yesNo && !no) {
             // The model's word is not enough, because a web page could have put it up to this. The user has to have been heard.
@@ -675,7 +679,7 @@ class Live(
             if (question === q && !saidYes(q)) return reply(c, "No clear yes was heard, so nothing was done. If they want something else, call answered with no. If not, ask again.")
         }
         if (!q.yesNo && words.isBlank()) return reply(c, "Say what they answered.")
-        listen(w, c)
+        if (w == null) reply(c, "Passed on. It carries on by itself.") else listen(w, c)
         if (question === q) { question = null; hands.reply(if (!q.yesNo) words else if (no) "no" else "yes") }
     }
 
@@ -790,7 +794,7 @@ class Live(
         const val ACTING_MS = 1_500L
         const val LAG_MS = 1_000L
         val USES = setOf("act", "read_screen", "look", "message", "teach", "chess")
-        val ASIDE = setOf("remind", "keep_track", "learned", "web") + Skills.NAMES - Skills.ASKS
+        val ASIDE = setOf("remind", "keep_track", "learned", "web", "goal", "think", "video") + Skills.NAMES - Skills.ASKS
         /** Times it is sent back to try again for one request. */
         const val URGES = 2
         /** Nothing more needs to be said about these. */

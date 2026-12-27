@@ -82,6 +82,9 @@ class Agent(
     /** Looks something up. Also given what the user has said. */
     private val web: suspend (JsonObject, String) -> String = { _, _ -> "Not available." },
     private val tools: List<ToolSpec> = Tools.ALL,
+    /** What the user has really said, if [Agent.run] is given a request in somebody else's words. */
+    private val theirs: (() -> String)? = null,
+    private val most: Int = MOST,
     /** Runs a tool that is not about the screen. Null if there is none called that. */
     private val skill: suspend (String, JsonObject) -> Hands.Result? = { _, _ -> null },
 ) {
@@ -116,7 +119,7 @@ class Agent(
 
         while (true) {
             if (calls >= checkInEvery && coach) return end(Ending.FAILED, "Let's stop there for now. Ask me again when you want to go on.")
-            if (calls >= MOST) return end(Ending.PAUSED, "That was a long one, so I've stopped there.")
+            if (calls >= most) return end(Ending.PAUSED, "That was a long one, so I've stopped there.")
             if (calls > 0 && calls % checkInEvery == 0 && !human.approve("This is a long one, and I'm still going. Shall I carry on?", null)) return end(Ending.PAUSED, "I've stopped there.")
             calls++
             val reply = think(messages, patient = calls > 3)
@@ -167,7 +170,7 @@ class Agent(
                         lastMove = move
                         if (repeats >= 3) return end(Ending.FAILED, "I'm going round in circles here, so I've stopped. Want to show me, or try another way?")
                         human.status(statusFor(steps))
-                        val batch = runner.run(steps, screen, (listOf(request) + kept.said).joinToString(". "))
+                        val batch = runner.run(steps, screen, theirs?.invoke() ?: (listOf(request) + kept.said).joinToString(". "))
                         moved = true
                         failing = batch.stopped != null && !batch.declined && "refused" !in batch.stopped
                         done += batch.done
@@ -208,7 +211,7 @@ class Agent(
                     "web" -> {
                         repeatable = false
                         human.status("Searching the web")
-                        Part.ToolResult(call.id, web(call.input, (listOf(request) + kept.said).joinToString(". ")))
+                        Part.ToolResult(call.id, web(call.input, theirs?.invoke() ?: (listOf(request) + kept.said).joinToString(". ")))
                     }
                     "keep_track" -> {
                         call.input.strings("left")?.let { kept = kept.planning(it) }

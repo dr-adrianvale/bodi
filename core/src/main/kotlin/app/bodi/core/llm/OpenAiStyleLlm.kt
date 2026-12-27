@@ -82,11 +82,13 @@ class OpenAiStyleLlm(
                         addJsonObject { put("role", "tool"); put("tool_call_id", t.callId); put("content", t.text) }
                     }
                     val pictures = m.parts.mapNotNull { (it as? Part.Image)?.picture ?: (it as? Part.ToolResult)?.picture }
-                    val text = m.parts.filterIsInstance<Part.Text>().joinToString("\n") { it.text }
+                    val sounds = m.parts.filterIsInstance<Part.Sound>()
+                    val text = (m.parts.filterIsInstance<Part.Text>().map { it.text } + if (sounds.isNotEmpty() && dialect != Dialect.GEMINI) listOf(UNHEARD) else emptyList()).joinToString("\n")
                     if (text.isNotEmpty() || pictures.isNotEmpty()) addJsonObject {
                         put("role", "user")
                         putJsonArray("content") {
                             if (text.isNotEmpty()) addJsonObject { put("type", "text"); put("text", text) }
+                            if (dialect == Dialect.GEMINI) sounds.forEach { s -> addJsonObject { put("type", "input_audio"); putJsonObject("input_audio") { put("data", s.wav); put("format", "wav") } } }
                             pictures.forEach { p ->
                                 addJsonObject {
                                     put("type", "image_url")

@@ -211,6 +211,28 @@ class MainActivity : ComponentActivity() {
                 Todo("Remind you on time", "Alarms and reminders", onTime) { if (Build.VERSION.SDK_INT >= 31) startActivity(Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }
             }
         }
+        val now = System.currentTimeMillis()
+        val orders = life.orders.filter { it.active(now) }
+        if (orders.isNotEmpty()) item {
+            Glass {
+                Heading("Looking after for you")
+                orders.forEach { o -> Line(o.spoken(), o.then + if (o.until > 0) "\nUntil ${android.text.format.DateUtils.formatDateTime(this@MainActivity, o.until, android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY)}" else "") { app.store.update { l -> l.copy(orders = l.orders.filterNot { it.id == o.id }) } } }
+                TextButton({ app.store.update { it.copy(orders = emptyList()) } }) { Text("Stop all of it", color = Accent, fontSize = 16.sp) }
+            }
+        }
+        val handled = life.handled.filter { now - it.at < 86_400_000 }
+        if (handled.isNotEmpty()) item {
+            Glass {
+                Heading("Dealt with today")
+                handled.take(12).forEach { h ->
+                    Column(Modifier.fillMaxWidth().padding(vertical = 7.dp).semantics(mergeDescendants = true) {}) {
+                        Text("${h.who}, on ${h.app}", color = Paper, fontSize = 17.sp)
+                        if (h.they.isNotBlank()) Text(h.they, color = Soft, fontSize = 15.sp, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(if (h.reply.isNotEmpty()) "Bodi: ${h.reply}" else h.did.replace("You told the owner", "Bodi told you").replace("You ", "Bodi ").replace("they wanted", "you wanted"), color = Paper, fontSize = 15.sp, lineHeight = 21.sp)
+                    }
+                }
+            }
+        }
         if (life.reminders.isNotEmpty()) item { Glass { Heading("Coming up"); life.reminders.sortedBy { it.at }.take(20).forEach { r ->
             val time = android.text.format.DateUtils.getRelativeDateTimeString(this@MainActivity, r.at, 60_000, 172_800_000, 0).toString()
             Line(r.about, when (r.everyDays) { 0 -> time; 1 -> "Every day. Next: $time"; 7 -> "Every week. Next: $time"; else -> "Every ${r.everyDays} days. Next: $time" }) { app.store.update { l -> l.copy(reminders = l.reminders.filterNot { it.id == r.id }) } }

@@ -30,6 +30,8 @@ object Names {
         }
     }
 
+    fun plainWords(s: String): List<String> = s.lowercase().split(NOT_LETTER).filter { it.isNotEmpty() }
+
     private fun parts(s: String) = s.lowercase().split(NOT_LETTER).filter { it.isNotEmpty() && it != "my" }
 
     /** Spellings that sound the same become the same. */

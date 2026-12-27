@@ -4,12 +4,14 @@ import android.app.Notification
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.telecom.TelecomManager
 import app.bodi.core.assist.Note
 
-/** Looks at waiting notifications when the user asks what they missed. Keeps none of them. */
+/** Looks at waiting notifications when the user asks what they missed, and hands new ones over if they want that or have Bodi looking after them. */
 class NotesService : NotificationListenerService() {
     override fun onListenerConnected() { running = this }
     override fun onListenerDisconnected() { running = null }
@@ -17,8 +19,10 @@ class NotesService : NotificationListenerService() {
 
     /** Kept only until it has been read out, and only if the user wants that. */
     override fun onNotificationPosted(s: StatusBarNotification) {
-        if (!App.of(this).settings.readsAloud || !wanted(this, s) || System.currentTimeMillis() - s.postTime > 60_000) return
-        note(this, s)?.takeIf { it.fromPerson }?.let { n -> mainExecutor.execute { BodiService.running?.arrived(n) } }
+        val app = App.of(this)
+        val orders = app.store.life.orders.isNotEmpty()
+        if (!app.settings.readsAloud && !orders || !wanted(this, s) || System.currentTimeMillis() - s.postTime > 60_000) return
+        note(this, s)?.takeIf { it.fromPerson || orders }?.let { n -> mainExecutor.execute { BodiService.running?.arrived(n) } }
     }
 
     companion object {
@@ -51,8 +55,11 @@ class NotesService : NotificationListenerService() {
             val title = words(Notification.EXTRA_TITLE); val text = words(Notification.EXTRA_BIG_TEXT).ifEmpty { words(Notification.EXTRA_TEXT) }
             if (title.isEmpty() && text.isEmpty()) return null
             val app = runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(s.packageName, 0)).toString() } }.getOrDefault("An app")
-            return Note(app, s.packageName, title, text, s.postTime, s.notification.category == Notification.CATEGORY_MESSAGE, s.key, answer(s) != null, lines(x), x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
+            return Note(app, s.packageName, title, text, s.postTime, s.notification.category == Notification.CATEGORY_MESSAGE || x.getString(Notification.EXTRA_TEMPLATE).orEmpty().endsWith("MessagingStyle"), s.key, answer(s) != null, lines(x), x.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION), missed(c, s))
         }
+
+        /** Phones before Android 12 don't say so, but there the calling app has little else to tell that can be swept away. */
+        private fun missed(c: Context, s: StatusBarNotification) = s.notification.category == "missed_call" || Build.VERSION.SDK_INT < 31 && s.packageName == c.getSystemService(TelecomManager::class.java)?.defaultDialerPackage
 
         private fun answer(s: StatusBarNotification) = s.notification.actions?.firstOrNull { a -> a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true }
 

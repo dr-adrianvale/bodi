@@ -102,6 +102,7 @@ class ClaudeLlm(
     private fun part(p: Part): JsonElement = when (p) {
         is Part.Text -> p.raw ?: buildJsonObject { put("type", "text"); put("text", p.text) }
         is Part.Image -> image(p.picture.jpegBase64)
+        is Part.Sound -> buildJsonObject { put("type", "text"); put("text", UNHEARD) }
         is Part.ToolCall -> buildJsonObject { put("type", "tool_use"); put("id", p.id); put("name", p.name); put("input", p.input) }
         is Part.ToolResult -> buildJsonObject {
             put("type", "tool_result"); put("tool_use_id", p.callId)

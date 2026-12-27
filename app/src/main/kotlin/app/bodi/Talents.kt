@@ -34,6 +34,7 @@ import app.bodi.core.skill.Appointment
 import app.bodi.core.skill.Made
 import app.bodi.core.skill.Music
 import app.bodi.core.skill.Studio
+import app.bodi.core.skill.Watched
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -175,6 +176,12 @@ class Talents(private val context: Context, private val scope: CoroutineScope, p
         }
         try { withTimeoutOrNull(PATIENCE) { job.await() }?.let { return it } } finally { waiting = false }
         return Made("It is being made, which can take a few minutes. They can carry on or put the phone away: Bodi says when it is ready. Don't start it again.")
+    }
+
+    override suspend fun watch(skip: Int): Watched? {
+        val need = if (Build.VERSION.SDK_INT < 33) READ_OLD else Manifest.permission.READ_MEDIA_VIDEO
+        if (!may(need) && !(Build.VERSION.SDK_INT >= 34 && may(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))) { ask(arrayOf(need)); return null }
+        return try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { workshop.watch(skip) } } catch (_: OutOfMemoryError) { Watched("That video is too large for this phone's memory.") }
     }
 
     companion object {

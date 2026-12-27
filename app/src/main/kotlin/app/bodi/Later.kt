@@ -59,8 +59,9 @@ class ReminderReceiver : BroadcastReceiver() {
         val r = store.life.reminders.firstOrNull { it.id == id } ?: return
         val saved = r.savedId?.let { s -> store.life.saved.firstOrNull { it.id == s } }
         val verdict = saved?.verdict?.let { "${it.ruling.spoken}. ${it.summary}" }.orEmpty()
-        Notify.post(c, id.hashCode(), App.REMINDERS, r.about, verdict, saved?.moment?.link?.takeIf { it.startsWith("https://") }.orEmpty())
-        BodiService.running?.remindAloud("Reminder. ${r.about}. $verdict")
+        val doer = if (r.task) BodiService.running else null
+        if (doer != null) doer.due(r) else Notify.post(c, id.hashCode(), App.REMINDERS, r.about, if (r.task) "Turn Bodi on and ask for this again. It was off when the time came." else verdict, saved?.moment?.link?.takeIf { it.startsWith("https://") }.orEmpty())
+        if (!r.task) BodiService.running?.remindAloud("Reminder. ${r.about}. $verdict")
         val next = r.next(System.currentTimeMillis(), ZoneId.systemDefault())
         store.update { l -> l.copy(reminders = l.reminders.mapNotNull { if (it.id == id) next else it }) }
         next?.let { Alarms.set(c, it) }

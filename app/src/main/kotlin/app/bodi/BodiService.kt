@@ -584,12 +584,23 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
     private fun again() { main.removeCallbacks(tellNews); main.postDelayed(tellNews, 4_000) }
 
-    /** A message has just come in. */
+    override fun report(title: String, text: String) {
+        Notify.post(this, title.hashCode(), App.FINDINGS, title, text)
+        // Aloud only where nobody else would learn something from it.
+        if (!inCall && (buds.private() || !locked())) remindAloud(text)
+    }
+
+    /** The time has come for something Bodi was to do by itself. */
+    fun due(r: Reminder) { bodi?.due(r) }
+
+    /** A message or notification has just come in. */
     fun arrived(n: Note) {
         // Apps post the same one again and again as they update it.
         if (told[n.title + n.packageName] == n.text) return
         told[n.title + n.packageName] = n.text; if (told.size > 50) told.remove(told.keys.first())
-        if (!buds.private()) return
+        // Something it deals with by itself is not also read out.
+        if (bodi?.noticed(n) == true) return
+        if (!n.fromPerson || !settings.readsAloud || !buds.private()) return
         news.removeAll { it.key == n.key }; news.add(0, n); while (news.size > 20) news.removeAt(news.lastIndex)
         main.removeCallbacks(tellNews); main.postDelayed(tellNews, 1_500)
     }

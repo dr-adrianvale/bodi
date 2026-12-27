@@ -25,6 +25,9 @@ data class Studio(
 /** How something in [Studio] came out: what to tell the user, and a picture if one was to be looked at. */
 class Made(val words: String, val picture: Picture? = null)
 
+/** A video of theirs taken apart, so it can be understood: sheets of moments, each marked with its time, and its sound as a WAV file in base64. */
+class Watched(val words: String, val sheets: List<Picture> = emptyList(), val wav: String? = null)
+
 /**
  * What this phone can do for a skill without opening an app. None of it needs the screen, so all of it works with the phone in a bag.
  * Every one may be missing: null, or false, means this phone or the user does not allow it.
@@ -49,4 +52,6 @@ interface Abilities {
     fun playing(): String? = null
     /** Null if this phone can't, or the user hasn't allowed it. */
     suspend fun make(what: Studio): Made? = null
+    /** The newest video in the gallery after leaving out [skip]. Null if the user hasn't allowed it. */
+    suspend fun watch(skip: Int): Watched? = null
 }

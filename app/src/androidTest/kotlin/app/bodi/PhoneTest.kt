@@ -218,6 +218,9 @@ class PhoneTest {
         add(videos, "test.mp4", "video/mp4", "Movies", clip); SystemClock.sleep(1100)
         fun about(u: android.net.Uri) = android.media.MediaMetadataRetriever().run { setDataSource(context, u); val r = Triple(extractMetadata(18)!!.toInt(), extractMetadata(19)!!.toInt(), extractMetadata(9)!!.toLong()); picture("video", getFrameAtTime(500_000)!!); release(); r }
         make(app.bodi.core.skill.Studio(K, app.bodi.core.skill.Studio.Make.LOOK)).let { assertTrue(it.words, "moments" in it.words); val b = android.util.Base64.decode(it.picture!!.jpegBase64, 0); picture("moments", android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)) }
+        lateinit var whole: app.bodi.core.skill.Watched
+        Log.i(TAG, "a whole video taken apart: " + timed { kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.Main) { whole = BodiService.running!!.abilities.watch(0)!! } } + " ms: ${whole.words}")
+        assertTrue(whole.words, whole.sheets.isNotEmpty() && "no sound" in whole.words); picture("sheet", android.util.Base64.decode(whole.sheets[0].jpegBase64, 0).let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) })
         // A busy emulator records less than it was asked to.
         val long = about(newest(videos).first).third; assertTrue("too short to test with: $long ms", long > 900)
         val made = make(app.bodi.core.skill.Studio(K, app.bodi.core.skill.Studio.Make.EDIT, from = .5, to = 2.5, speed = 2.0, shape = app.bodi.core.skill.Studio.Shape.SQUARE, words = "Hello from Accra"))
@@ -620,6 +623,56 @@ class PhoneTest {
         waitFor("the summary", 30_000) { if ("Are you home" !in card()) { ask("what did I miss"); SystemClock.sleep(1500) }; "Are you home" in card() }; photo("missed")
         Log.i(TAG, "missed: ${card()}")
         shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService")
+    }
+
+    /** The model is pretended. The message, its reply box and the notifications are the phone's own. */
+    @Test fun looksAfterThePhoneWhileTheyRest() {
+        val me = App.of(context); val service = BodiService.running!!; val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        me.settings.standIn = object : Llm {
+            override val canSearchWeb = false
+            override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
+                val q = (request.messages[0].parts[0] as Part.Text).text; asked += q
+                return Reply(Message(Role.ASSISTANT, if ("parcel" in q.substringAfterLast("<notes>")) """{"do":"tell","text":"Your parcel is at the door."}""" else """{"do":"reply","text":"They are resting today. I will pass this on."}"""), Stop.DONE)
+            }
+        }
+        shell("cmd notification allow_listener app.bodi/app.bodi.NotesService")
+        try {
+            val now = System.currentTimeMillis(); fun order(id: Long, w: app.bodi.core.life.Order.Whenever, words: String) = app.bodi.core.life.Order(id, now, w, "Say they are resting", words = words, until = now + 3_600_000)
+            me.store.update { it.copy(orders = listOf(order(1, app.bodi.core.life.Order.Whenever.MESSAGE, ""), order(2, app.bodi.core.life.Order.Whenever.NOTIFICATION, "parcel"))) }
+            lateinit var n: app.bodi.core.assist.Note
+            waitFor("the message", 30_000) { NotesService.waiting(context)?.firstOrNull { "Are you home" in it.text }?.also { n = it } != null }; assertTrue(n.canReply)
+            test.runOnMainSync { service.arrived(n) }
+            waitFor("the answer", 30_000) { me.store.life.handled.isNotEmpty() }; val h = me.store.life.handled[0]; Log.i(TAG, "handled: $h"); assertTrue("$h", h.reply.startsWith("This is Bodi, an AI assistant."))
+            // This one comes in by itself, the way they do on a real phone.
+            shell("cmd notification post -t Courier tag${now % 1000} Your_parcel_is_here"); waitFor("the parcel", 30_000) { me.store.life.handled.size == 2 }; Log.i(TAG, "handled: ${me.store.life.handled[0]}")
+            waitFor("word of it", 20_000) { NotificationManager::class.java.let { service.getSystemService(it) }.activeNotifications.any { "at the door" in it.notification.extras.getCharSequence("android.text").toString() } }
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Looking after for you" in appText() }; photo("after"); shell("input swipe 500 1700 500 700 300"); SystemClock.sleep(900); photo("dealt")
+        } finally { shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService") }
+    }
+
+    /** They go on talking while Bodi works, and hear about it at the end. */
+    @Test fun worksOnAGoalWhileTheyTalk() {
+        var n = 0
+        App.of(context).settings.standIn = object : Llm {
+            override val canSearchWeb = false
+            override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
+                if (request.tools.isEmpty()) return Reply(Message(Role.ASSISTANT, "1. Open Settings"), Stop.DONE)
+                kotlinx.coroutines.delay(1_500)
+                fun does(name: String, json: String) = Reply(Message(Role.ASSISTANT, listOf(Part.ToolCall("t$n", name, Json.parseToJsonElement(json) as JsonObject))), Stop.TOOLS)
+                return when (n++) { 0 -> does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}"""); in 1..3 -> does("keep_track", """{"left":["part $n"]}"""); else -> Reply(Message(Role.ASSISTANT, "Your settings are sorted."), Stop.DONE) }
+            }
+        }
+        inConversation { m ->
+            m.on(LiveEvent.Heard("Sort out my settings for me")); val r = m.does("goal", """{"do":"start","what":"Sort out their settings"}"""); assertTrue(r, "Begun" in r)
+            waitFor("Settings", 30_000) { front().contains("settings") }; val quick = timed { assertTrue("percent" in m.does("built_in", """{"request":"battery"}""")) }; Log.i(TAG, "answered beside a goal in $quick ms")
+            assertTrue("because you are using" in m.does("act", """{"steps":[{"do":"home"}]}""")); val s = m.does("goal", """{"do":"status"}"""); Log.i(TAG, "status: $s"); assertTrue(s, "Sort out" in s); photo("goal")
+            waitFor("the end of it", 60_000) { "sorted" in BodiService.running!!.lastAnswer() }
+        }
+    }
+
+    @Test fun theSoundOfAVideoCanBeRead() {
+        val f = File(context.cacheDir, "tone.wav"); f.writeBytes(app.bodi.core.skill.Wave.file(tone(2000)))
+        val wav = Hearing.wav(context, android.net.Uri.fromFile(f)); val bytes = android.util.Base64.decode(wav!!, 0); assertEquals("RIFF", String(bytes, 0, 4)); assertTrue("${bytes.size}", bytes.size in 90_000..98_000)
     }
 
     @Test fun factsCanBeLookedUp() = kotlinx.coroutines.runBlocking<Unit> {
