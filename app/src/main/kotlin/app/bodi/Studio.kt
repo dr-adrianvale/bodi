@@ -141,8 +141,8 @@ class Workshop(private val context: Context) {
         val sheets = read(c.uri) { r ->
             times.chunked(SHEET).mapNotNull { some ->
                 // Close to the time asked for, not only at the next whole picture, or short videos would show the same one over and over.
-                val shots = some.mapNotNull { t -> r.getScaledFrameAtTime((t * 1e6).toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 480, 480)?.let { t to it } }
-                if (shots.isEmpty()) null else grid(shots.map { it.second }, 384, shots.map { say(it.first) }).let { g -> picture(g).also { g.recycle(); shots.forEach { s -> s.second.recycle() } } }
+                val shots = some.mapNotNull { t -> r.getScaledFrameAtTime((t * 1e6).toLong(), MediaMetadataRetriever.OPTION_CLOSEST, 640, 640)?.let { t to it } }
+                if (shots.isEmpty()) null else sheet(shots.map { it.second }, shots.map { say(it.first) }).let { g -> picture(g).also { g.recycle(); shots.forEach { s -> s.second.recycle() } } }
             }
         }
         if (sheets.isEmpty()) throw NotThere("That video can't be looked at.")
@@ -267,6 +267,18 @@ class Workshop(private val context: Context) {
         return Rect((w - cw) / 2, (h - ch) / 2, (w - cw) / 2 + cw, (h - ch) / 2 + ch)
     }
 
+    /** Moments side by side, each whole and with its time above it, because the words in a video are often at its edges. */
+    private fun sheet(all: List<Bitmap>, marks: List<String>): Bitmap {
+        val w = all.maxOf { it.width } + 8; val h = all.maxOf { it.height } + MARK; val across = min(3, all.size)
+        val out = Bitmap.createBitmap(w * across, h * ((all.size + across - 1) / across), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out).apply { drawColor(Skin.INK.toInt()) }; val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = MARK * .7f }
+        all.forEachIndexed { i, b ->
+            val x = (i % across * w + 4).toFloat(); val y = (i / across * h).toFloat()
+            canvas.drawText(marks[i], x + 4, y + MARK * .75f, pen); canvas.drawBitmap(b, x, y + MARK, null)
+        }
+        return out
+    }
+
     /** Side by side, with the last row widened so that no corner is left empty. */
     private fun grid(all: List<Bitmap>, side: Int, marks: List<String> = emptyList()): Bitmap {
         val across = ceil(sqrt(all.size.toDouble())).toInt(); val rows = all.chunked(across); val gap = side / 50f; val width = across * side
@@ -309,5 +321,5 @@ class Workshop(private val context: Context) {
 
     private fun say(seconds: Double) = seconds.let { s -> if (s >= 90) "${(s / 60).toInt()} min ${(s % 60).roundToInt()} s" else "${(s * 10).roundToInt() / 10.0} s" }
 
-    private companion object { const val FRAMES = 9; const val SHEET = 9; const val SHEETS = 4; val SMOOTH = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) }
+    private companion object { const val FRAMES = 9; const val MARK = 34; const val SHEET = 9; const val SHEETS = 4; val SMOOTH = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG) }
 }

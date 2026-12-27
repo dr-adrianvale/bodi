@@ -651,7 +651,7 @@ class PhoneTest {
             SystemClock.sleep(6000); Log.i(TAG, "handled now: ${me.store.life.handled} waiting ${NotesService.waiting(context)}")
             waitFor("the parcel", 30_000) { me.store.life.handled.any { "parcel" in it.they } }
             waitFor("word of it", 20_000) { NotificationManager::class.java.let { service.getSystemService(it) }.activeNotifications.any { "at the door" in it.notification.extras.getCharSequence("android.text").toString() } }
-            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Looking after for you" in appText() }; photo("after"); shell("input swipe 500 1700 500 700 300"); SystemClock.sleep(900); photo("dealt")
+            context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Looking after for you" in appText() }; photo("after"); shell("input swipe 500 1700 500 700 300"); waitFor("what it did") { "They are resting today" in appText() }; photo("dealt")
         } finally { shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService") }
     }
 
