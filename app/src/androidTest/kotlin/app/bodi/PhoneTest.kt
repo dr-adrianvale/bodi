@@ -378,10 +378,10 @@ class PhoneTest {
             m.on(LiveEvent.Voice(tone(300))); m.on(LiveEvent.Said("Call Zainab?")); m.on(LiveEvent.TurnOver); SystemClock.sleep(1000); m.on(LiveEvent.Heard("Yes"))
             // Bodi leaves the line as soon as a call begins, sometimes before it has said so.
             val audio = service.getSystemService(android.media.AudioManager::class.java); var end: String? = null
-            m.asks("answered", """{"answer":"yes"}"""); waitFor("the call or a reply", 30_000) { end = m.reply() ?: if (audio.mode in 1..3) "Calling Zainab" else null; end != null }
+            m.asks("answered", """{"answer":"yes"}"""); waitFor("the call or a reply", 30_000) { end = m.reply() ?: if (audio.mode == android.media.AudioManager.MODE_IN_CALL) "Calling Zainab" else null; end != null }
             Log.i(TAG, "calling: $end"); photo("calling")
             assertTrue(end, "Calling Zainab" in end!! || "number is ready" in end!!)
-        } finally { shell("input keyevent KEYCODE_ENDCALL"); SystemClock.sleep(3000); shell("input keyevent KEYCODE_WAKEUP"); App.of(context).settings.lineStandIn = null; test.runOnMainSync { BodiService.running?.stop() }; shell("input keyevent KEYCODE_HOME") }
+        } finally { shell("input keyevent KEYCODE_ENDCALL"); SystemClock.sleep(3000); shell("input keyevent KEYCODE_WAKEUP"); App.of(context).settings.lineStandIn = null; test.runOnMainSync { service.lendMicrophone(true); service.lendMicrophone(false) }; shell("input keyevent KEYCODE_HOME") }
     }
 
     @Test fun theCheckUpSaysWhatWorks() {

@@ -105,7 +105,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         override fun onReceive(c: Context, i: Intent) {
             screenOn = i.action != Intent.ACTION_SCREEN_OFF
             // Whatever was on the card is not for whoever picks the phone up next.
-            if (!screenOn && live == null && !talking && bodi?.busy != true) { overlay?.clear(); overlay?.rest() }
+            if (!screenOn && !talking && bodi?.busy != true) { overlay?.clear(); if (live == null) overlay?.rest() }
             arm()
         }
     }
