@@ -467,7 +467,7 @@ class PhoneTest {
     }
 
     private inner class Model : Line {
-        @Volatile var sound = 0; @Volatile var seen: app.bodi.core.action.Picture? = null; private var out: (LiveEvent) -> Unit = {}; private var ids = 0
+        @Volatile var sound = 0; @Volatile var words = ""; @Volatile var seen: app.bodi.core.action.Picture? = null; private var out: (LiveEvent) -> Unit = {}; private var ids = 0
         private val results = java.util.concurrent.LinkedBlockingQueue<String>()
         fun on(e: LiveEvent) = out(e)
         fun asks(name: String, json: String) = on(LiveEvent.Calls(listOf(LiveCall("c${ids++}", name, Json.parseToJsonElement(json) as JsonObject))))
@@ -480,7 +480,7 @@ class PhoneTest {
             out = on; on(LiveEvent.Ready)
             return object : Wire {
                 override fun sound(pcm: ByteArray) { sound += pcm.size }
-                override fun words(text: String) = Unit
+                override fun words(text: String) { words += text }
                 override fun picture(picture: app.bodi.core.action.Picture) { seen = picture }
                 override fun answer(call: LiveCall, result: String) { results += result }
                 override fun close() = Unit
@@ -644,7 +644,12 @@ class PhoneTest {
             test.runOnMainSync { service.arrived(n) }
             waitFor("the answer", 30_000) { me.store.life.handled.isNotEmpty() }; val h = me.store.life.handled[0]; Log.i(TAG, "handled: $h"); assertTrue("$h", h.reply.startsWith("This is Bodi, an AI assistant."))
             // This one comes in by itself, the way they do on a real phone.
-            shell("cmd notification post -t Courier tag${now % 1000} Your_parcel_is_here"); waitFor("the parcel", 30_000) { me.store.life.handled.size == 2 }; Log.i(TAG, "handled: ${me.store.life.handled[0]}")
+            val tag = "tag${now % 1000}"
+            // Tests run as root here, and root is no app that could post anything.
+            Log.i(TAG, "handled post: " + shell("su 2000 cmd notification post -t Courier $tag Your_parcel_is_here").trim()); SystemClock.sleep(1000)
+            if (NotesService.waiting(context)!!.none { "parcel" in it.text }) Log.i(TAG, "handled post again: " + shell("cmd notification post -t Courier $tag Your_parcel_is_here").trim())
+            SystemClock.sleep(6000); Log.i(TAG, "handled now: ${me.store.life.handled} waiting ${NotesService.waiting(context)}")
+            waitFor("the parcel", 30_000) { me.store.life.handled.any { "parcel" in it.they } }
             waitFor("word of it", 20_000) { NotificationManager::class.java.let { service.getSystemService(it) }.activeNotifications.any { "at the door" in it.notification.extras.getCharSequence("android.text").toString() } }
             context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Looking after for you" in appText() }; photo("after"); shell("input swipe 500 1700 500 700 300"); SystemClock.sleep(900); photo("dealt")
         } finally { shell("cmd notification disallow_listener app.bodi/app.bodi.NotesService") }
@@ -666,7 +671,7 @@ class PhoneTest {
             m.on(LiveEvent.Heard("Sort out my settings for me")); val r = m.does("goal", """{"do":"start","what":"Sort out their settings"}"""); assertTrue(r, "Begun" in r)
             waitFor("Settings", 30_000) { front().contains("settings") }; val quick = timed { assertTrue("percent" in m.does("built_in", """{"request":"battery"}""")) }; Log.i(TAG, "answered beside a goal in $quick ms")
             assertTrue("because you are using" in m.does("act", """{"steps":[{"do":"home"}]}""")); val s = m.does("goal", """{"do":"status"}"""); Log.i(TAG, "status: $s"); assertTrue(s, "Sort out" in s); photo("goal")
-            waitFor("the end of it", 60_000) { "sorted" in BodiService.running!!.lastAnswer() }
+            waitFor("the end of it", 60_000) { "Your settings are sorted" in m.words }
         }
     }
 
