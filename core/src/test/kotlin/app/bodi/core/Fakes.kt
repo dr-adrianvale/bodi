@@ -70,7 +70,7 @@ class FakeBody : Body {
     override fun watchWithMe(on: Boolean) { watching = on }
     override fun schedule(reminder: Reminder) { scheduled += reminder }
     override fun researchSoon() { research++ }
-    val reports = ArrayList<String>(); override fun report(title: String, text: String) { reports += "$title: $text" }
+    val reports = ArrayList<String>(); override fun report(title: String, text: String, aloud: Boolean) { reports += "$title: $text" }
     override fun contacts(name: String) = people.filter { name.lowercase() in it.name.lowercase() }
     override fun hasWhatsApp() = whatsapp
     val device = ArrayList<Device>(); override fun device(change: Device) = device.add(change); override fun battery() = 41 to true

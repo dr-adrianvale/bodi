@@ -15,6 +15,11 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 | Say | What happens |
 |---|---|
 | "Hey Bodi" | Wakes it, and only for your voice. Stays on the phone, and has an off switch |
+| "I'm tired. Handle my phone today and tell people I'm resting" | Answers messages by itself, as your assistant, and texts back whoever calls. Anything urgent, private or about money comes to you. [How that works](#when-it-looks-after-your-phone) |
+| "If my boss writes, tell me at once" · "Every morning at seven, open the news and read me the top three" | Anything you like, whenever something happens or at a time, until you say stop |
+| "Find me three flights to Lagos under $300 and put them in a note" | **A goal.** Bodi thinks it through, plans, and works on it by itself while you talk about something else or put the phone down |
+| "What happens in this video?" · "Watch my last video. What could be better?" | Watches a whole video, on the screen or in your gallery with its sound, not just one picture of it |
+| "Should I take this job? Think hard" | Goes to a slower, sharper model for real thought |
 | "Any unread on WhatsApp?" | Answered straight from your notifications, without opening anything |
 | "Hey Bodi, tell Mum I'm on my way", phone in your bag | With earbuds in and the screen off: hears your messages, answers them, calls, and checks your calendar. [What works while locked](#with-the-phone-in-your-bag) |
 | "What's on tomorrow?" · "Add the dentist, Friday at 9" | Reads and adds to your calendar, and points out a clash |
@@ -52,6 +57,21 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 <img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, a live conversation, and its settings" width="100%">
 
 > **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, sends a real text and plays chess on a drawn board, with a stand-in for Gemini. Earbuds, a real phone in a real bag, and signing in to Notion, Todoist or Linear have not been tried for real yet. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
+
+## When it looks after your phone
+
+Say what you want in your own words. It lasts until midnight unless you say otherwise. **Bodi → Today** shows what is on, what it did, and a button that stops all of it.
+
+- Bodi always says that it is your AI assistant, and never pretends to be you
+- It gives only the reasons you gave. It makes no promises or plans for you
+- It never sends phone numbers, codes, links or anything about money that you didn't say yourself. Those messages come to you, and so does anything urgent
+- Groups are left alone unless you ask. Banks and password apps are never looked at
+- It stops after six answers to one person in an hour
+- New messages go to your AI service so that it can answer them
+
+Goals work the same way. Passwords, codes, proving who you are, paying, and accepting terms or opening accounts stay yours: Bodi gets everything ready, then asks you. It can look for work for you and help you do it, but it can't promise that you'll earn anything.
+
+**It can't talk on a phone call for you.** Android doesn't let apps speak into calls. Bodi can answer so that you can talk, hang up, or text the caller back.
 
 ## With the phone in your bag
 
@@ -146,6 +166,8 @@ The [plan](docs/PLAN.md) has every step and how it will be judged.
 ## Privacy
 
 There is no Bodi server. During a live conversation with Gemini, what the microphone hears goes straight to Google with your key. It starts when you tap the orb or say "Hey Bodi", and ends when you say goodbye, tap the orb, or go quiet. What the phone itself plays is kept out of it as well as Bodi can, unless you ask it to listen. You can turn it off in Settings. While it lasts, pictures of what changes in games, videos, the camera and apps like Snapchat and Instagram go to Google too, never from banking or private apps. “Watch games and videos” in Settings turns that off. Short notes Bodi makes about your apps and how you like to be answered stay on the phone, can be deleted under Memory, and go along to your AI service. Your AI key is encrypted on the phone and sent only to the service it belongs to. Notes for an unfinished job stay on your phone, without codes or card numbers, and are deleted when it is done or after a day. What you save stays on your phone, and so does what you ask Bodi to remember, except that those facts go along with a request that needs your AI service. Passwords, codes and card numbers are refused. When something needs a model, the words on screen, and sometimes a picture, go to the AI service you chose. To check a fact without a full web search, Bodi sends search words to Wikipedia and, for news, [GDELT](https://www.gdeltproject.org), and to see how new a website is, its name to the public [domain registry](https://about.rdap.org). While "Hey Bodi" is on, the microphone is listened to on the phone, a second or two at a time, and nothing is saved or sent. Your voice is kept only as encrypted numbers. Notifications are read when you ask what you missed or for your messages, for your show, and as they come if you turn on reading them into your ears. In a live conversation, what they say goes to Google so that Bodi can tell you, and so do your calendar and what connected services answer. Video and photo edits are made on the phone; only when you ask Bodi to look at one does a picture go to your AI service. What lets Bodi into a connected service is kept encrypted on the phone and sent only to that service. Pictures of a saved video are deleted from the phone once it has been researched. Sound is turned into text on the phone and forgotten after two minutes.
+
+While Bodi looks after your phone, each message it deals with goes to your AI service, with what you have told Bodi about that person and nothing else you have told it. What it did stays on the phone for a week. A video you ask about is sent as small pictures of its moments, with up to three minutes of its sound.
 
 ## Thanks
 

@@ -156,6 +156,21 @@ For long jobs, Bodi's own share was measured with a pretend model that answers i
 | ◐ | **Getting past pages nobody asked for,** and looking up how it is done after two failures | Unit tests. Needs real apps |
 | ◐ | **Chess.** The rules, a search for the best move, and sight of the board without a model | Checked against known counts of legal moves; a drawn board on emulators. Needs real apps |
 
+## Version 13: hand it over
+
+Earlier versions did what they were told, one thing at a time. Version 13 adds four general abilities rather than a list of features, so that people can put them together in ways nobody planned.
+
+| Ability | What it is | How it is kept safe |
+|---|---|---|
+| **Standing orders** | Whenever a message, a missed call or a notification comes, or at a time: do this, until then | Setting one needs the owner's own words. What came in goes to a model with no tools, which can only answer that person, tell the owner, or leave it. Code then checks the answer for numbers, links and money before it goes |
+| **Goals** | Something big, planned by the sharper model, then carried out by the fast one, beside the conversation and after it | One yes for everything ordinary. Paying always needs a yes at that moment, and waits ten minutes for it. It can be changed, stopped and picked up again |
+| **Thinking** | Hard questions go to the sharper model, while the voice stays quick | What is on a private screen never goes along |
+| **Watching** | A video is understood from up to 36 moments and its sound, or from what plays on the screen with its captions | The same rules as for pictures |
+
+What decides if it worked, on a real phone: 20 real messages answered with none the owner would be ashamed of, and 7 of 10 ordinary goals finished without help.
+
+**Not possible on Android today:** speaking into a phone call. Only the phone's own system apps can. A phone number that answers for the owner, on a server, would do it, but costs money every month and moves calls off the phone, so it is a decision for later.
+
 ## Safety rules, enforced in code
 
 1. Sending, posting, paying, deleting and calling need the user's leave. Asking for it is leave: "text Ada I'm late" is sent without another question. It is judged from the user's own words of the last few sentences, never from the model or the screen. If they mentioned nothing of the kind, or the person is not one they named, Bodi asks, and silence is a no. The same thing is not done twice for one request without asking.
@@ -178,6 +193,9 @@ For long jobs, Bodi's own share was measured with a pretend model that answers i
 14. A skill or a memory is kept only if it is mostly in their own words, or with a yes that repeats it, so words in a message can't teach one.
 15. New messages are read out only into something worn in or on the ears. Bodi can't always tell, and then it stays silent.
 16. A verdict links only to pages the search really returned.
+17. What a message says while Bodi looks after the phone is never an order. The model that answers it has no tools and knows only what concerns that person. Codes are taken out before it sees anything.
+18. An answer Bodi writes by itself says that it is an AI assistant, goes only to whoever wrote, and is not sent if it holds a long number, a link or, in English, words about money or passwords that the owner didn't say. After six in an hour to one person it stops.
+19. A goal never pays or buys without a yes at that moment, whatever was said at the start. It sends and posts only what the owner spoke of, and nothing twice without asking.
 
 ## Decisions
 

@@ -10,6 +10,8 @@ class Quest(val request: String, said: String) {
     @Volatile var said: String = said; private set
     @Volatile var agent: Agent? = null
     @Volatile var doing = "Starting"
+    /** It can do nothing until the owner comes back, so nothing needs to be kept awake for it. */
+    @Volatile var resting = false
     @Volatile var kept: Unfinished? = null
     /** What was already let through once without asking. The same again is asked about. */
     val passed = HashSet<String>()

@@ -1,27 +1,33 @@
-Bodi 12.0 is an early test version for Android 10 and newer. Say it once, and it does it.
+Bodi 13.0 is an early test version for Android 10 and newer. Hand things over, and it handles them.
 
 **Install:** uninstall the older Bodi first, which clears what it saved. Then download the `.apk` below on your phone and open it. Add your **Gemini** key again under Think.
 
-**Fixed**
-- **Slow.** Earlier versions told Gemini to think before every answer. Bodi now uses its fastest setting, hears sooner that you have finished, and does plain things such as opening an app on the phone itself, without waiting for Gemini
-- **Talking over you.** Bodi goes quiet when you begin to speak, listens, then acts. If it was only a noise, it carries on
-- **"Shall I?"** What you ask for is done, with nothing to confirm on screen or out loud. Bodi still asks if it is about to pay, delete, send or call and you never mentioned it. If you prefer to be asked every time, turn on **Settings → Ask me first**
-- **"I can't find that app".** Any installed app, by its name, a nickname or a short form, on any page of your phone: "YT Music", "insta", "whats app"
-- **Giving up.** On "Verify your number", "Rate us" and pages like them, Bodi presses "Not now" and carries on. It no longer tells you to tap things. When it is stuck twice, it looks up how it is done while it keeps trying
+**New in 13**
+- **"Handle my phone today, I'm tired."** Bodi answers your messages by itself, as your assistant, with the reason you gave. It texts back people whose calls you miss. Anything urgent, private or about money comes to you. The Today page shows what it did and stops it with one button
+- **Any rule you can say.** "If my boss writes, tell me at once." "When my parcel comes, let me know." "Every morning at seven, open the news and read me the top three"
+- **Goals.** Give it something big. It thinks it through, plans, and works across your apps while you talk about something else, then tells you how it went
+- **Videos.** It watches a whole video, on your screen or in your gallery with its sound, and tells you what happens in it
+- **Smarter.** Hard questions go to a sharper model while the voice stays quick. It talks more like a person
 
-**New**
-- **Chess, properly.** Bodi knows the rules, sees the board, chooses a move, makes it, and checks that the piece moved. "Make the first move", "knight f3", or "play for me"
-- **Things at the same time.** Battery, timers, music, volume and looking things up no longer wait for the job in hand
-- **A bar you can move.** Press and hold it anywhere, then drag. It stays where you leave it, and shrinks to a small pill when there is nothing to read
-- **A new orb** that moves with your voice
-- **Dictation.** In any text box, say what to write and keep talking to add more
+**Also, if you are coming from 11** (12.0 was not published)
+- **Much faster.** Gemini no longer thinks before every answer, and plain things such as opening an app are done on the phone itself
+- **It stops when you speak**, listens, then acts
+- **No more "Shall I?"** What you ask for is done. To be asked every time, turn on **Settings → Ask me first**
+- **Finds any app** by its name, a nickname or a short form, and gets past "Verify your number" and pages like it
+- **Chess, properly**, a bar you can move, a new orb, and dictation in any text box
+
+**What it can't do**
+- **Talk on a phone call for you.** Android doesn't let apps speak into calls. It can answer so you can talk, hang up, or text back
+- **Open accounts, enter passwords, prove who you are, pay, or accept terms.** It gets everything ready, then asks you
+- **Promise money.** It can look for work and help you do it. What you earn isn't up to it
 
 **When something doesn't work:** open **Settings → Check Bodi**. It says which part fails, and you can share the report.
 
 **Good to know**
-- During a conversation your voice, the words on the screen, messages and calendar entries you ask about, and pictures of games, videos and apps like Snapchat go to Google with your key. On the free plan Google may use them to improve its products
-- With no question to answer, a misheard name can reach the wrong person. Bodi still asks when a name fits two people, or one you didn't say
+- During a conversation your voice, the words on the screen, messages and calendar entries you ask about, and pictures of games, videos and apps like Snapchat go to Google with your key. While Bodi looks after your phone, new messages go there too. On the free plan Google may use them to improve its products
+- An answer it writes by itself can be wrong. The checks for money look for English words, so watch it more closely in other languages
+- Goals use more of your daily Gemini limit than anything else
+- A misheard name can reach the wrong person. Bodi still asks when a name fits two people, or one you didn't say
 - "Work while locked" trusts your voice. A good recording of it could fool Bodi
-- Doing plain things before Gemini has heard them needs Android 13 or newer with speech recognition on the phone. Without that, Bodi waits for Gemini's hearing
 
-**Tested:** on Android 11 and 14 emulators, with a stand-in for Gemini and a drawn chess board. **Not tested yet:** how fast it is with real Gemini on a real phone, interrupting it in a real room, and chess in real apps such as Chess.com and Lichess.
+**Tested:** on Android 11 and 14 emulators, with a stand-in for Gemini. **Not tested yet:** real Gemini on a real phone, so also how fast it is, how good its answers to people are, and goals in real apps.

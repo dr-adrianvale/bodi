@@ -97,7 +97,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
     /** Puts the card away once nothing is happening. Looks again later if something still is, so it never gets left behind. */
     private val tidy: Runnable = Runnable {
-        if (live == null && !talking && !asking && voice?.speaking != true && voice?.listening != true && bodi?.busy != true && overlay?.typing != true) overlay?.rest() else tidyIn(2000)
+        if (live == null && !talking && !asking && voice?.speaking != true && voice?.listening != true && bodi?.occupied != true && overlay?.typing != true) overlay?.rest() else tidyIn(2000)
     }
     private fun tidyIn(ms: Long) { main.removeCallbacks(tidy); main.postDelayed(tidy, ms) }
 
@@ -584,10 +584,9 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     }
     private fun again() { main.removeCallbacks(tellNews); main.postDelayed(tellNews, 4_000) }
 
-    override fun report(title: String, text: String) {
+    override fun report(title: String, text: String, aloud: Boolean) {
         Notify.post(this, title.hashCode(), App.FINDINGS, title, text)
-        // Aloud only where nobody else would learn something from it.
-        if (!inCall && (buds.private() || !locked())) remindAloud(text)
+        if (aloud && !inCall && !locked()) remindAloud(text) else whisper(text)
     }
 
     /** The time has come for something Bodi was to do by itself. */
