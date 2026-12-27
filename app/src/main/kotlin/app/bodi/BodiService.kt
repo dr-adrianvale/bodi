@@ -223,6 +223,8 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
     private val stage = object : Stage {
         override fun play(pcm: ByteArray) { ears?.play(pcm) }
         override fun hush() { ears?.hush() }
+        override fun ended() { ears?.ended() }
+        override fun hold(on: Boolean) { ears?.hold(on) }
         override val playing get() = ears?.playing == true
         // An app can keep a silent player open for hours, and that must not cost the owner their spoken yes.
         override val othersPlaying get() = ears?.othersPlaying == true
@@ -250,6 +252,7 @@ class BodiService : AccessibilityService(), Body, Voice.Events, Overlay.Actions 
         override fun closed(problem: String?) {
             live?.carryOver?.let { place = it to SystemClock.uptimeMillis() }
             live = null; asking = false
+            ears?.let { if (it.gaps > 0) note("the voice ran dry ${it.gaps} times") }
             ears?.stop(); ears = null
             if (problem != null) {
                 restUntil = SystemClock.uptimeMillis() + REST_MS

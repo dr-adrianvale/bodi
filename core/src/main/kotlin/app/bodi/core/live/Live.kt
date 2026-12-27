@@ -30,6 +30,10 @@ interface Stage {
     fun play(pcm: ByteArray)
     /** Drops everything not yet played. */
     fun hush()
+    /** All the sound of this sentence has come. */
+    fun ended() = Unit
+    /** Stops the voice where it is, or lets it go on from there. */
+    fun hold(on: Boolean) = Unit
     /** Whether anything is still being heard from the loudspeaker. */
     val playing: Boolean
     /** Another app is making sound, so a "yes" may be somebody in a video. */
@@ -221,7 +225,7 @@ class Live(
             field = on
             if (on) deafen()
             // Without a little silence after it, the model could wait for the rest of the last sentence.
-            if (on) { waiting.clear(); if (ready) wire?.sound(ByteArray(PAUSE_BYTES)); stage.hush() }
+            if (on) { waiting.clear(); if (ready) wire?.sound(ByteArray(PAUSE_BYTES)); hush() }
             utteranceOver = true; lastActive = clock(); lastAnswer = clock()
         }
 
@@ -268,7 +272,7 @@ class Live(
         over = true
         if (busy || question != null) { hands.stop(); works.toList().forEach { it.job?.cancel() } }
         wire?.close(); wire = null
-        stage.hush()
+        hush()
         running.toList().forEach { it.cancel() }
         stage.closed(problem)
     }
@@ -332,13 +336,14 @@ class Live(
                 whenReady.forEach { wire?.words(it) }; whenReady.clear()
                 if (away) { away = false; stage.open() }
             }
-            is LiveEvent.Voice -> { lastActive = clock(); modelActs(); question?.let { if (it.told && it.voiced == 0) it.voiced = now }; speaking = true; if (!aside) stage.play(e.pcm) }
+            is LiveEvent.Voice -> { lastActive = clock(); modelActs(); question?.let { if (it.told && it.voiced == 0) it.voiced = now }; if (holding != null) hush(); speaking = true; if (!aside) stage.play(e.pcm) }
             is LiveEvent.Said -> { modelActs(); if (!aside) { stage.said(e.text, first = answer.isEmpty()); answer.append(e.text); overhearing.said(e.text) } }
             is LiveEvent.Heard -> heard(e.text)
             LiveEvent.Interrupted -> {
                 // Only the first time, or a noisy street would have it repeat itself for ever.
-                if (utteranceOver && answer.isNotEmpty() && !cutBefore) { cutBefore = true; owe(cutOff()) }
-                pause(); stage.hush(); finishTurn(); lastAct = Long.MIN_VALUE / 2
+                if (utteranceOver && answer.isNotEmpty() && !cutBefore) { cutBefore = true; if (!DONE.containsMatchIn(answer)) owe(cutOff(answer.toString())) }
+                val noise = utteranceOver && answer.isNotEmpty() && stage.playing
+                pause(); if (noise) waitAndHear() else hush(); finishTurn(); lastAct = Long.MIN_VALUE / 2
             }
             LiveEvent.Paused -> { pause(); if (answer.isNotEmpty() && !answer.endsWith(" ")) { answer.append(' '); stage.said(" ", first = false) } }
             LiveEvent.TurnOver -> { pause(); retries = 0; val asks = answer.trimEnd().endsWith('?'); finishTurn(); yesWithoutModel(); if (overhearing.answered) deafen() else if (!asks) keepGoing() }
@@ -350,6 +355,17 @@ class Live(
             is LiveEvent.Closed -> lost(e.code, e.reason)
         }
     }
+
+    /**
+     * The server heard something and stopped the model. If those were words, they get the floor. If it was a door, a cough
+     * or Bodi itself, the rest of the sentence has mostly arrived already, so after a moment it is finished.
+     */
+    private fun waitAndHear() {
+        stage.hold(true); holding?.cancel()
+        holding = scope.launch { delay(HOLD_MS); holding = null; if (!over) { stage.note("only a noise, so going on"); stage.hold(false) } }.also { running += it }
+    }
+    private var holding: Job? = null
+    private fun hush() { holding?.cancel(); holding = null; stage.hush() }
 
     // ---- What they say ---------------------------------------------------------------------
 
@@ -364,6 +380,7 @@ class Live(
         if (piece.isBlank() && utterance.isEmpty()) return
         lastActive = clock()
         if (overhearing.unsure) { val enough = overhearing.heard(piece); stage.overheard(overhearing.words); if (enough) deafen(); return }
+        if (holding != null) hush()
         overhearing.trust()
         begin()
         utterance.append(piece)
@@ -410,7 +427,7 @@ class Live(
     private var lastCall = Long.MIN_VALUE / 2
     /** Sentences in a row that got no reaction of any kind. */
     private var ignored = 0
-    private fun pause() { if (speaking) { speaking = false; spoken++ } }
+    private fun pause() { if (speaking) { speaking = false; spoken++; stage.ended() } }
 
     // ---- Never leaving them in silence -------------------------------------------------------
 
@@ -422,7 +439,10 @@ class Live(
     private fun result(name: String, text: String) = due(Kind.RESULT, again = { "How $name, which you asked for, ended: $text" }) {
         "The result of $name has come, and they have heard nothing from you. Go on with the rest of what they asked for, or tell them in one short sentence how it ended."
     }
-    private fun cutOff() = due(Kind.CUT, again = { CUT_OFF }) { CUT_OFF }
+    private fun cutOff(said: String): Due {
+        val text = "A noise cut you off, not words, after “${said.trim().takeLast(80)}”. If the rest still matters, go on from there in a few words, without saying any of it again. If not, say nothing."
+        return due(Kind.CUT, again = { text }) { text }
+    }
 
     /** Its own voice coming back through the microphone is nobody waiting for an answer. */
     private fun isEcho() = utterance.trim().length > 3 && aloud.contains(utterance.trim(), ignoreCase = true)
@@ -477,7 +497,7 @@ class Live(
     fun stopWork() = halt()
 
     private fun halt() {
-        hands.stop(); stage.hush()
+        hands.stop(); hush()
         question = null; unheard = null; agreed = null; due = null
         works.toList().forEach { it.job?.cancel() }
     }
@@ -727,7 +747,9 @@ class Live(
         const val URGES = 2
         /** Nothing more needs to be said about these. */
         val QUIETLY = setOf("stop", "goodbye", "learned", "listen_in", "watch")
-        const val CUT_OFF = "A noise cut you off, not words. If something you were saying still matters, say it again briefly. If not, say nothing."
+        /** Long enough for the first words to be recognised. */
+        const val HOLD_MS = 800L
+        val DONE = Regex("[.!?…][”\"')]*\\s*$")
         const val QUIET_MS = 25_000L
         const val GLIMPSE_MS = 500L
         /** How often to see whether there is anything to watch. */

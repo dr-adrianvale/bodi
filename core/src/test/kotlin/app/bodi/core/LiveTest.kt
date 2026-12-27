@@ -61,7 +61,7 @@ class LiveTest {
         override fun overhear(on: Boolean): String? = deafTo.also { if (it == null) letIn = on }
         override fun overheard(words: String) { overheard.append(words) }
         var hushed = 0; override fun hush() { hushed++ }
-        override val playing = false; override var othersPlaying = false
+        override var playing = false; val holds = ArrayList<Boolean>(); override fun hold(on: Boolean) { holds += on }; override var othersPlaying = false
         val card = ArrayList<String>(); override fun heard(words: String) { card += "you: $words" }
         override fun said(words: String, first: Boolean) { card += (if (first) "bodi: " else "+") + words }
         val rests = ArrayList<Boolean>(); override fun rest(on: Boolean) { rests += on }
@@ -304,6 +304,15 @@ class LiveTest {
         talk(); m.setups.last().system.let { assertTrue("My name is Kwame" in it && "My sister is Esi" in it && "today they said “My name is Kwame”" in it) }
         // Not asked to by the user, so they decide.
         m.hears("What's the weather like"); assertTrue("Shall I remember" in does("remember", """{"fact":"The boss is Eve"}"""))
+    }
+
+    @Test fun `a noise only holds a sentence up, and words end it`() = runTest {
+        talk(); m.hears("Tell me about it"); m.playing = true; m.says("It opens at nine and closes at"); val before = m.hushed
+        m.event(LiveEvent.Interrupted); go(); assertEquals(listOf(true), m.holds); go(900); assertEquals("goes on by itself", listOf(true, false), m.holds); assertEquals(before, m.hushed)
+        m.playing = false; go(7_000); assertTrue("${m.told}", "after “It opens at nine and closes at”" in m.told.single())
+        m.hears("Thanks"); m.says("There is also a café next door."); m.playing = true; m.event(LiveEvent.Interrupted); go(200); m.hears("Wait"); go(1000)
+        assertEquals("they have the floor", listOf(true, false, true), m.holds); assertEquals(before + 1, m.hushed)
+        m.playing = false; m.says("Yes?"); m.event(LiveEvent.TurnOver); go(9_000); assertEquals("a finished sentence is not asked for again", 1, m.told.size)
     }
 
     @Test fun `a locked phone gives nothing away`() = runTest {

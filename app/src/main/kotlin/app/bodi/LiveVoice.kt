@@ -15,13 +15,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import app.bodi.core.live.Crowd
 import app.bodi.core.live.EchoGuard
+import app.bodi.core.live.Flow
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
-import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** Microphone and loudspeaker for a live conversation, both open at the same time. Call from the main thread. */
@@ -57,6 +57,11 @@ class LiveVoice(
     val loudness get() = speaker.loudness()
     fun play(pcm: ByteArray) = speaker.play(pcm)
     fun hush() = speaker.hush()
+    /** All of what is being said has come. */
+    fun ended() = speaker.ended()
+    fun hold(on: Boolean) = speaker.hold(on)
+    /** How often the voice ran dry in the middle of something. */
+    val gaps get() = speaker.gaps
 
     /** Another app is making sound, even after being asked to pause. */
     val othersPlaying get() = player && audio.isMusicActive
@@ -171,7 +176,7 @@ class LiveVoice(
             AudioTrack.Builder().setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(room)
             .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build().also { it.play() }
         }.getOrNull()
-        private val queue = LinkedBlockingQueue<ShortArray>()
+        private val flow = Flow(OUT_RATE)
         private val lock = Any()
         /** Counted in samples since the last time it was silenced. */
         private var written = 0; private var words = 0
@@ -182,11 +187,16 @@ class LiveVoice(
             thread(name = "bodi-mouth") {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
                 renew()
+                var wasAt = 0
                 while (on) {
-                    val next = runCatching { queue.poll(60, TimeUnit.MILLISECONDS) }.getOrNull()
-                    if (next != null) write(next, speech = true)
-                    // Android holds back the last bit of sound until its buffer is full, so silence pushes it through.
-                    else if (synchronized(lock) { written == words && words > 0 }) write(ShortArray(room / 2), speech = false)
+                    if (synchronized(lock) { held }) { Thread.sleep(15); continue }
+                    val at = synchronized(lock) { head() }
+                    val left = synchronized(lock) { written } - at
+                    when (val d = flow.next(SystemClock.uptimeMillis(), left, moving = at != wasAt)) {
+                        is Flow.Do.Play -> write(d.sound, speech = true)
+                        Flow.Do.Push -> write(ShortArray(room / 2), speech = false)
+                        Flow.Do.Wait -> { wasAt = at; Thread.sleep(if (left > 0) 8 else 15) }
+                    }
                 }
                 synchronized(lock) { runCatching { track?.stop() }; track?.release(); track = null }
             }
@@ -201,6 +211,7 @@ class LiveVoice(
             val mine = synchronized(lock) { turn }
             while (i < s.size && on) {
                 // Never waits for room while holding the lock. A stalled loudspeaker must not stop the microphone or the screen.
+                if (synchronized(lock) { held }) { Thread.sleep(15); continue }
                 val n = synchronized(lock) {
                     if (mine != turn) return
                     val n = track?.write(s, i, minOf(SLICE, s.size - i), AudioTrack.WRITE_NON_BLOCKING) ?: return
@@ -212,18 +223,24 @@ class LiveVoice(
                 i += n
                 if (n > 0) stuck = 0 else { Thread.sleep(8); if (++stuck > STUCK) return renew() }
                 // New words must not wait behind the silence.
-                if (!speech && queue.isNotEmpty()) return synchronized(lock) { if (mine == turn) words = written }
+                if (!speech && !flow.empty) return synchronized(lock) { if (mine == turn) words = written }
             }
         }
 
         private var turn = 0
-        val playing get() = queue.isNotEmpty() || synchronized(lock) { on && head() < words }
+        val playing get() = !flow.empty || synchronized(lock) { on && head() < words }
         private fun head() = runCatching { track?.playbackHeadPosition }.getOrNull() ?: words
 
-        fun play(pcm: ByteArray) { queue += ShortArray(pcm.size / 2).also { ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) } }
+        fun play(pcm: ByteArray) = flow.add(ShortArray(pcm.size / 2).also { ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }, SystemClock.uptimeMillis())
+        fun ended() = flow.end()
+        val gaps get() = flow.gaps
+
+        /** Stops where it is, and can go on from there. */
+        fun hold(on: Boolean) = synchronized(lock) { held = on; runCatching { if (on) track?.pause() else track?.play() }; Unit }
+        private var held = false
 
         fun hush() {
-            queue.clear()
+            flow.clear(); held = false
             synchronized(lock) { if (!on) return; turn++; written = 0; words = 0; levels.clear(); runCatching { track?.run { pause(); flush(); play() } } }
         }
 
@@ -234,7 +251,7 @@ class LiveVoice(
             levels.filter { it.first in (now - OUT_RATE * 4 / 10)..(now + OUT_RATE / 10) }.maxOfOrNull { it.second } ?: 0f
         }
 
-        fun close() { queue.clear(); on = false }
+        fun close() { flow.clear(); on = false }
     }
 
     companion object {
