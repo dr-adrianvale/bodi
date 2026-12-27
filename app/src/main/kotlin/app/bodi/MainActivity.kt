@@ -229,6 +229,13 @@ class MainActivity : ComponentActivity() {
 
     private fun LazyListScope.memory(app: App, life: Life) {
         item { Remembered(app, life.facts) }
+        if (life.lessons.isNotEmpty()) item {
+            Glass {
+                Heading("What Bodi has worked out")
+                Text("Short notes on getting around your apps, written by Bodi and kept on this phone. They go to your AI service when that app is open.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
+                life.lessons.forEach { n -> Line(n.text, n.name) { app.store.update { l -> l.copy(lessons = l.lessons.filterNot { it.id == n.id }) } } }
+            }
+        }
         item {
             Glass {
                 Heading("What you've asked")
@@ -330,6 +337,10 @@ class MainActivity : ComponentActivity() {
                 Heading("Without looking")
                 var on by remember(refresh) { mutableStateOf(app.settings.voiceOnly) }
                 Toggle("Voice only", "Bodi says everything that happens, so you never need to see the screen", on, true) { yes -> on = yes; BodiService.running?.let { it.voiceOnly = yes } ?: run { app.settings.voiceOnly = yes }; refresh++ }
+                var orders by remember { mutableStateOf(app.settings.sendsOrders) }
+                Toggle("Send my exact words without asking", "“Tell Ada I'm on my way” goes out at once if Bodi heard the name and every word. Anything else is still asked about, once", orders, true) { yes -> orders = yes; app.settings.sendsOrders = yes }
+                var sees by remember { mutableStateOf(!app.settings.neverWatch) }
+                Toggle("Watch games and videos", "While you talk, pictures of what changes in games, videos, the camera and apps like Snapchat go to your AI service. Never from banking or private apps", sees, true) { yes -> sees = yes; app.settings.neverWatch = !yes }
             }
         }
         val paces = Speed.summary(life.timings)
@@ -554,7 +565,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val ASK = "ask"
         private val CALL_PERMISSIONS = arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS)
-        fun askForCalls(c: Context) = askFor(c, CALL_PERMISSIONS)
         fun askForContacts(c: Context) = askFor(c, arrayOf(Manifest.permission.READ_CONTACTS))
         private fun askFor(c: Context, what: Array<String>) = c.startActivity(Intent(c, MainActivity::class.java).putExtra(ASK, what).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val TRY = listOf("“Text Mum I’m on my way.”", "“Open Ada’s chat and read it to me.”", "“Is this true?”", "“Save this video.”", "“Is this a scam?”", "“Check on Mum every week.”", "“Show me how to send a photo.”")

@@ -39,9 +39,13 @@ class OpenAiStyleLlm(
     override suspend fun ask(request: Request, onText: (String) -> Unit): Reply {
         val reader = Reader(onText)
         val headers = if (apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer $apiKey")
-        sse.post(url, headers, body(request).toString(), reader::accept)
+        sse.post(url, headers, body(request).toString(), onData = reader::accept)
         return reader.reply()
     }
+
+    /** Only Gemini offers this on a free key, at another address, and not for every model or without end. */
+    private val google = if (dialect == Dialect.GEMINI) GoogleSearch(apiKey, baseUrl.trimEnd('/').removeSuffix("/openai"), fastModel, sse) else null
+    override suspend fun lookUp(question: String) = google?.ask(question)
 
     internal fun body(r: Request): JsonObject = buildJsonObject {
         val model = if (r.tier == Tier.FAST) fastModel else deepModel

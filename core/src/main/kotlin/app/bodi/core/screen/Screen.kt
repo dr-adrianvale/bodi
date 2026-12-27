@@ -7,6 +7,7 @@ data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) 
     val centerX get() = (left + right) / 2
     val centerY get() = (top + bottom) / 2
     val isEmpty get() = width <= 0 || height <= 0
+    fun has(x: Int, y: Int) = x in left until right && y in top until bottom
 }
 
 /**
@@ -34,6 +35,12 @@ data class UiNode(
     val focused: Boolean = false,
     val password: Boolean = false,
     val heading: Boolean = false,
+    /** A chosen tab, or a message that is marked. */
+    val selected: Boolean = false,
+    /** It is a picture, or holds one that the app says nothing about: a sticker, a photo, an unnamed icon. */
+    val picture: Boolean = false,
+    /** 0 for the page itself. A menu, a dialog or a row of reactions in front of it is higher. */
+    val layer: Int = 0,
 ) {
     val actionable get() = clickable || longClickable || editable || scrollable || checkable
 
@@ -53,6 +60,9 @@ data class UiNode(
     val shortId get() = viewId.substringAfterLast('/', "")
 }
 
+/** An area of the screen that takes touches. [owner] names another app, or a part of the phone such as its keyboard. */
+data class Pane(val bounds: Bounds, val layer: Int = 0, val owner: String? = null, val packageName: String = "")
+
 data class ScreenSnapshot(
     val packageName: String,
     val appName: String,
@@ -62,6 +72,10 @@ data class ScreenSnapshot(
     val height: Int,
     val keyboardOpen: Boolean = false,
     val capturedAtMs: Long = 0,
+    /** Front to back. */
+    val panes: List<Pane> = emptyList(),
+    /** Android knows the app in front as a game. */
+    val game: Boolean = false,
 ) {
     fun node(ref: Int): UiNode? = nodes.getOrNull(ref)?.takeIf { it.ref == ref } ?: nodes.firstOrNull { it.ref == ref }
 
@@ -72,9 +86,12 @@ data class ScreenSnapshot(
     /** Changes when the screen meaningfully changes, not when a clock ticks or a video plays. */
     val structureHash: Int by lazy {
         var h = packageName.hashCode()
-        for (n in nodes) if (n.actionable) h = 31 * h + (n.type + n.shortId + n.checked + stableText(n)).hashCode()
+        for (n in nodes) if (n.actionable) h = 31 * h + (n.type + n.shortId + n.checked + n.selected + n.enabled + n.layer + stableText(n)).hashCode()
         h
     }
+
+    /** Whether anything in front of the page is open. */
+    val popup get() = nodes.any { it.layer > 0 }
 
     private fun stableText(n: UiNode) = if (n.password) "" else n.spokenLabel.replace(DIGITS, "#").take(40)
 

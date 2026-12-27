@@ -45,6 +45,9 @@ class Checkup(private val context: Context) {
             now("Talking to your AI service")
             val (works, detail) = mind { play += it }
             tell(if (settings.line() != null) "Live conversation" else "Your AI service", works, detail)
+            now("Searching the internet")
+            val web = withTimeoutOrNull(ANSWERS_MS) { runCatching { settings.llm()?.lookUp("What is the capital of Ghana?") }.getOrNull() }?.takeIf { it.sources.isNotEmpty() }
+            tell("Internet search", web != null, if (web != null) "The whole web" else "Only Wikipedia and world news. A full search needs a key whose plan includes it")
             val volume = context.getSystemService(AudioManager::class.java).getStreamVolume(AudioManager.STREAM_MUSIC)
             if (play.isNotEmpty()) {
                 now("Listen")
@@ -72,10 +75,10 @@ class Checkup(private val context: Context) {
             return Provider.check(llm).let { (it == null) to (it ?: if (settings.provider == Provider.GEMINI) "Works. Live conversation is off in settings" else "Works. Talking while Bodi works needs a Gemini key") }
         }
         var why = "No answer in time"
-        for (model in GeminiLine.MODELS) for (search in listOf(true, false)) {
+        for (model in GeminiLine.MODELS) {
             val events = Channel<LiveEvent>(Channel.UNLIMITED)
             val began = System.currentTimeMillis()
-            val wire = line.open(LiveSetup(model, LiveTools.PROMPT, LiveTools.ALL, settings.liveVoice, search, null)) { events.trySend(it) }
+            val wire = line.open(LiveSetup(model, LiveTools.PROMPT, LiveTools.ALL, settings.liveVoice, null)) { events.trySend(it) }
             try {
                 val took = withTimeoutOrNull(ANSWERS_MS) {
                     var first = 0L

@@ -3,6 +3,7 @@ package app.bodi
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -14,9 +15,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import app.bodi.core.live.Crowd
 import app.bodi.core.live.EchoGuard
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -30,11 +33,23 @@ class LiveVoice(
     private val started: () -> Unit,
     /** The microphone gives nothing but silence, whichever way it is opened. */
     private val deaf: () -> Unit,
+    /** Numbers describing the owner's voice, if it is known, and how to get them for any other. */
+    owner: FloatArray? = null,
+    private val whose: (FloatArray) -> FloatArray? = { null },
 ) {
     private val main = Handler(Looper.getMainLooper())
     private val audio = context.getSystemService(AudioManager::class.java)
     private val speaker = Speaker()
     @Volatile private var on = false
+    /** Another app is recording, so the microphone is let go until this is false again. */
+    @Volatile var lent = false
+    /** What other apps play is to be heard too, because the user asked for it. */
+    @Volatile var letIn = false
+    /** Tells voices apart, which takes too long to do between two pieces of sound. */
+    private val judge = Executors.newSingleThreadExecutor()
+    private val crowd = Crowd(owner) { sound, then -> runCatching { judge.execute { then(runCatching { whose(sound) }.getOrNull()) } }.onFailure { then(null) } }
+    /** The microphone is open. */
+    @Volatile var open = false; private set
     /** How loud the user is, from 0 to 1. */
     @Volatile var level = 0f; private set
 
@@ -44,7 +59,31 @@ class LiveVoice(
     fun hush() = speaker.hush()
 
     /** Another app is making sound, even after being asked to pause. */
-    val othersPlaying get() = audio.activePlaybackConfigurations.any { it.audioAttributes.usage in OTHERS }
+    val othersPlaying get() = player && audio.isMusicActive
+    private val player get() = !inEars && audio.getStreamVolume(AudioManager.STREAM_MUSIC) > 0 && audio.activePlaybackConfigurations.any { it.audioAttributes.usage in OTHERS }
+
+    /** Sound goes to a headset, where the microphone can't hear it. Plain Bluetooth and a bare cable may lead to a loudspeaker, so they don't count. */
+    val inEars get() = if (Build.VERSION.SDK_INT >= 33) audio.getAudioDevicesForAttributes(MEDIA).let { d -> d.isNotEmpty() && d.all { it.type in EARS } }
+        else audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in EARS }
+
+    /** Whoever talks next has just been recognised. Call before [start]. */
+    fun trust() = crowd.trust()
+
+    // Asked for a few times a second, by the thread that listens.
+    private var looked = 0
+    private var ears = false
+    private var call = false
+    private var music = false
+    private var silentFor = 0
+    private fun look() {
+        if (looked++ % LOOKS != 0) return
+        ears = runCatching { inEars }.getOrDefault(false)
+        call = audio.mode != AudioManager.MODE_NORMAL && audio.mode != AudioManager.MODE_RINGTONE
+        // Bodi's own voice counts as music to Android, and some apps keep a silent player open. Together they must not shut the owner out.
+        silentFor = if (speaker.playing) 0 else silentFor + 1
+        val some = runCatching { player }.getOrDefault(false)
+        if (!some) music = false else if (silentFor > 10) music = audio.isMusicActive
+    }
 
     fun start() {
         if (on) return
@@ -52,11 +91,18 @@ class LiveVoice(
         thread(name = "bodi-ears") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             val guard = EchoGuard()
-            var told = false
+            // Without the phone's help, Bodi's own voice comes back louder.
+            val plain = EchoGuard(.8f)
             // The first way removes Bodi's own voice best. Some phones, and some apps in front, only allow another.
             var way = 0
+            var plainWay = 0
             while (on) {
-                val works = runCatching { listen(WAYS[way % WAYS.size], guard, patient = way >= WAYS.size) { if (!told) { told = true; main.post(started) } } }.getOrDefault(false)
+                if (lent) { level = 0f; Thread.sleep(40); continue }
+                if (letIn) {
+                    if (!runCatching { listen(PLAIN[plainWay % PLAIN.size], plain, patient = plainWay >= PLAIN.size, through = true) }.getOrDefault(false)) plainWay++
+                    Thread.sleep(50); continue
+                }
+                val works = runCatching { listen(WAYS[way % WAYS.size], guard, patient = way >= WAYS.size) }.getOrDefault(false)
                 if (!on) break
                 if (!works && ++way == WAYS.size) main.post(deaf)
                 Thread.sleep(if (way < WAYS.size) 50 else 1000)
@@ -64,40 +110,54 @@ class LiveVoice(
         }
     }
 
-    fun stop() { on = false; speaker.close() }
+    /** The first sound has come. */
+    private var told = false
+
+    fun stop() { on = false; speaker.close(); judge.shutdown() }
 
     /**
      * Returns true if it stopped after having heard something, and false if there was only silence.
      * Once every way has been silent it is [patient]: it stays, because the sound comes back by itself when it is allowed to.
+     * With [through] the phone must not remove what it is playing, because that is what they want heard.
      */
     @SuppressLint("MissingPermission") // Without it this throws, and is caught.
-    private fun listen(source: Int, guard: EchoGuard, patient: Boolean, works: () -> Unit): Boolean {
+    private fun listen(source: Int, guard: EchoGuard, patient: Boolean, through: Boolean = false): Boolean {
         val format = AudioFormat.Builder().setSampleRate(IN_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
-        val mic = AudioRecord.Builder().setAudioSource(source).setAudioFormat(format).setBufferSizeInBytes(IN_RATE / 2)
+        val mic = AudioRecord.Builder().setAudioSource(source).setAudioFormat(format).setBufferSizeInBytes(IN_RATE * 2)
             // Otherwise "Hey Bodi", which is still handing over, would be cut off.
             .apply { if (Build.VERSION.SDK_INT >= 30) setPrivacySensitive(false) }.build()
-        val help = listOfNotNull(
+        val help = if (through) emptyList() else listOfNotNull(
             runCatching { AcousticEchoCanceler.create(mic.audioSessionId)?.apply { enabled = true } }.getOrNull(),
             runCatching { NoiseSuppressor.create(mic.audioSessionId)?.apply { enabled = true } }.getOrNull(),
         )
         var alive = false
+        open = true
         try {
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val piece = ShortArray(PIECE)
             var silent = 0
-            while (on) {
+            while (on && !lent && letIn == through) {
                 if (mic.read(piece, 0, PIECE) < PIECE) return alive
                 // A real room is never perfectly silent. This is Android keeping the sound from us.
-                if (piece.all { it.toInt() == 0 }) { if (++silent >= SILENT && !patient) return false } else { silent = 0; if (!alive) { alive = true; works() } }
+                if (piece.all { it.toInt() == 0 }) {
+                    // Some phones make a quiet room perfectly silent, so once it has worked it takes more than that to give up on it.
+                    if (++silent >= SILENT && !patient && (!alive || silent >= SILENT * 10 || mic.activeRecordingConfiguration?.isClientSilenced == true)) return false
+                } else { silent = 0; alive = true; if (!told) { told = true; main.post(started) } }
+                // "Hey Bodi" is still handing over its own sound, and silence would be mixed in between.
+                if (!told) continue
                 level = EchoGuard.loudness(piece)
-                val send = guard.pass(piece.copyOf(), speaker.loudness())
-                main.post { if (on) send.forEach { heard(bytes(it)) } }
+                look()
+                val send = guard.pass(piece.copyOf(), if (ears) 0f else speaker.loudness()).let { all ->
+                    // A call is between them and whoever they called.
+                    if (call) all.map { ShortArray(it.size) } else if (through) all else all.flatMap { crowd.pass(it, music) }
+                }
+                main.post { if (on && !lent) send.forEach { heard(bytes(it)) } }
             }
             return true
         } finally {
             help.forEach { runCatching { it.release() } }
-            runCatching { mic.stop() }; mic.release()
+            runCatching { mic.stop() }; mic.release(); open = false
         }
     }
 
@@ -105,8 +165,12 @@ class LiveVoice(
     private class Speaker {
         private val format = AudioFormat.Builder().setSampleRate(OUT_RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
         private val room = maxOf(AudioTrack.getMinBufferSize(OUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), OUT_RATE / 5 * 2)
-        private val track = AudioTrack.Builder().setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(room)
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
+        /** Null if this phone has none to give just now. */
+        private var track: AudioTrack? = null
+        private fun build() = runCatching {
+            AudioTrack.Builder().setAudioFormat(format).setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(room)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build().also { it.play() }
+        }.getOrNull()
         private val queue = LinkedBlockingQueue<ShortArray>()
         private val lock = Any()
         /** Counted in samples since the last time it was silenced. */
@@ -117,32 +181,36 @@ class LiveVoice(
         init {
             thread(name = "bodi-mouth") {
                 Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-                runCatching { track.play() }
+                renew()
                 while (on) {
                     val next = runCatching { queue.poll(60, TimeUnit.MILLISECONDS) }.getOrNull()
                     if (next != null) write(next, speech = true)
                     // Android holds back the last bit of sound until its buffer is full, so silence pushes it through.
                     else if (synchronized(lock) { written == words && words > 0 }) write(ShortArray(room / 2), speech = false)
                 }
-                synchronized(lock) { runCatching { track.stop() }; track.release() }
+                synchronized(lock) { runCatching { track?.stop() }; track?.release(); track = null }
             }
         }
 
+        /** Starts again with a new one, as after a headset was pulled out and the old one died with it. */
+        private fun renew() = synchronized(lock) { runCatching { track?.release() }; track = build(); turn++; written = 0; words = 0; levels.clear() }
+
         private fun write(s: ShortArray, speech: Boolean) {
-            var i = 0
+            var i = 0; var stuck = 0
+            if (synchronized(lock) { track == null }) renew()
             val mine = synchronized(lock) { turn }
             while (i < s.size && on) {
                 // Never waits for room while holding the lock. A stalled loudspeaker must not stop the microphone or the screen.
                 val n = synchronized(lock) {
                     if (mine != turn) return
-                    val n = track.write(s, i, minOf(SLICE, s.size - i), AudioTrack.WRITE_NON_BLOCKING)
-                    if (n < 0) return
+                    val n = track?.write(s, i, minOf(SLICE, s.size - i), AudioTrack.WRITE_NON_BLOCKING) ?: return
+                    if (n < 0) return renew()
                     written += n
                     if (speech && n > 0) { words = written; levels += written to EchoGuard.loudness(s, i, i + n); while (levels.size > 400) levels.removeFirst() }
                     n
                 }
                 i += n
-                if (n == 0) Thread.sleep(8)
+                if (n > 0) stuck = 0 else { Thread.sleep(8); if (++stuck > STUCK) return renew() }
                 // New words must not wait behind the silence.
                 if (!speech && queue.isNotEmpty()) return synchronized(lock) { if (mine == turn) words = written }
             }
@@ -150,13 +218,13 @@ class LiveVoice(
 
         private var turn = 0
         val playing get() = queue.isNotEmpty() || synchronized(lock) { on && head() < words }
-        private fun head() = runCatching { track.playbackHeadPosition }.getOrDefault(words)
+        private fun head() = runCatching { track?.playbackHeadPosition }.getOrNull() ?: words
 
         fun play(pcm: ByteArray) { queue += ShortArray(pcm.size / 2).also { ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) } }
 
         fun hush() {
             queue.clear()
-            synchronized(lock) { if (!on) return; turn++; written = 0; words = 0; levels.clear(); runCatching { track.pause(); track.flush(); track.play() } }
+            synchronized(lock) { if (!on) return; turn++; written = 0; words = 0; levels.clear(); runCatching { track?.run { pause(); flush(); play() } } }
         }
 
         /** How loud Bodi has been in the last moments, allowing for the time sound takes to reach the microphone. */
@@ -176,7 +244,14 @@ class LiveVoice(
         private const val PIECE = 640
         private const val SLICE = 480
         private const val SILENT = 30
+        /** In pieces: five times a second. */
+        private const val LOOKS = 5
+        /** About three seconds in which the loudspeaker takes nothing. */
+        private const val STUCK = 350
         private val WAYS = listOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        private val PLAIN = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        private val MEDIA = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        private val EARS = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_HEARING_AID)
         private val OTHERS = setOf(AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN)
         fun bytes(s: ShortArray): ByteArray = ByteBuffer.allocate(s.size * 2).order(ByteOrder.LITTLE_ENDIAN).also { it.asShortBuffer().put(s) }.array()
     }

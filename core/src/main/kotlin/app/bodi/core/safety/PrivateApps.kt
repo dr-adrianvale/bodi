@@ -17,6 +17,9 @@ class PrivateApps(private val alsoPrivate: Set<String> = emptySet()) {
         isPrivate(screen.packageName) || NAME.containsMatchIn(screen.appName) ||
             screen.nodes.any { it.shortId in ADDRESS_BARS && matches(host(it.text)) }
 
+    /** Another window, such as the other half of a split screen, would be in a photo of this one. */
+    fun isBeside(screen: ScreenSnapshot) = screen.panes.any { it.owner != null && (isPrivate(it.packageName) || NAME.containsMatchIn(it.owner)) }
+
     private fun matches(id: String): Boolean {
         val p = id.lowercase()
         val parts = p.split('.', '_', '-')

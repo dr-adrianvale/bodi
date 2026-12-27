@@ -95,7 +95,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private var away = false
 
     init {
-        orb.onTap = actions::orbTapped
+        orb.onTap = { if (reaching == 0) actions.orbTapped() }
         orb.onHold = { wake(); show(); showInput(true) }
         orb.onDrag = { dx, dy, done -> orbHome = null; if (done) snap() else orbWindow.change { x += dx.toInt(); y = (y + dy.toInt()).coerceIn(dp(24), size.y - dp(96)) } }
         orbWindow.show()
@@ -177,15 +177,21 @@ class Overlay(private val context: Context, private val actions: Actions) {
 
     fun spotlight(target: RectF?) { spotlight.target = target; if (target != null) spotWindow.show() else spotWindow.hide() }
 
+    /** Bodi is pressing something itself. Should that ever land on its own card, it must not count as the user's finger. */
+    private var reaching = 0
+
     /** Lets a touch or screenshot reach the app underneath. */
     suspend fun aside(photo: Boolean, block: suspend () -> Unit) {
         val windows = listOf(orbWindow, cardWindow)
+        reaching++
         try {
-            windows.forEach { it.touchable(false); if (photo) it.change { alpha = 0f } }
-            delay(if (photo) 50 else 20)
+            windows.forEach { it.touchable(false); if (photo) it.unseen(true) }
+            // For a touch this is only used when a window really is in the way, and a slow phone takes a while to let touches through one.
+            delay(if (photo) 50 else 200)
             block()
         } finally {
-            windows.forEach { it.touchable(true); if (photo) it.change { alpha = 1f } }
+            windows.forEach { it.touchable(true); if (photo) it.unseen(false) }
+            reaching--
         }
     }
 
@@ -203,7 +209,7 @@ class Overlay(private val context: Context, private val actions: Actions) {
     private fun pill(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 100 * d }
     private fun button(t: String, bg: Int, fg: Int, click: () -> Unit) = label(16f, fg, medium = true).apply {
         text = t; gravity = Gravity.CENTER; minHeight = dp(50); isClickable = true; isFocusable = true
-        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pill(bg), null); setOnClickListener { click() }
+        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pill(bg), null); setOnClickListener { if (reaching == 0) click() }
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(v: View, i: android.view.accessibility.AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(v, i); i.className = "android.widget.Button" }
         }

@@ -72,6 +72,7 @@ fun Context.displaySize(): Point {
 class GlassWindow(service: Context, content: View, private val radius: Float, glass: Boolean, setup: WindowManager.LayoutParams.() -> Unit) {
     private val dialog = Dialog(service, R.style.Glass)
     private val window = dialog.window!!
+    private var blur = 0
 
     init {
         window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
@@ -83,7 +84,7 @@ class GlassWindow(service: Context, content: View, private val radius: Float, gl
             val wm = service.getSystemService(WindowManager::class.java)
             fun paint(blur: Boolean) = window.setBackgroundDrawable(GlassDrawable(radius, density, blur))
             if (Build.VERSION.SDK_INT >= 31) {
-                window.setBackgroundBlurRadius((28 * density).toInt())
+                blur = (28 * density).toInt(); window.setBackgroundBlurRadius(blur)
                 paint(wm.isCrossWindowBlurEnabled)
                 // Battery saver turns blur off; the tint follows so text stays readable.
                 wm.addCrossWindowBlurEnabledListener { paint(it) }
@@ -96,6 +97,11 @@ class GlassWindow(service: Context, content: View, private val radius: Float, gl
     fun hide() { if (dialog.isShowing) dialog.hide() }
     fun close() = dialog.dismiss()
     fun change(block: WindowManager.LayoutParams.() -> Unit) { window.attributes = window.attributes.apply(block) }
+    /** Out of a photograph. The blur is a thing of its own, and would stay behind and smudge what is under it. */
+    fun unseen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 31 && blur > 0) window.setBackgroundBlurRadius(if (on) 0 else blur)
+        change { alpha = if (on) 0f else 1f }
+    }
     val place: WindowManager.LayoutParams get() = window.attributes
 
     fun keepAwake(on: Boolean) = if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

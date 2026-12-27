@@ -54,6 +54,9 @@ class Settings(context: Context) {
     var heyBodi by flag("heyBodi")
     var heyWhenScreenOff by flag("heyWhenScreenOff")
     var voiceOnly by flag("voiceOnly")
+    /** Sends what was said word for word without a second question. */
+    var sendsOrders by flag("sendsOrders")
+    var neverWatch by flag("neverWatch")
     /** Off means Bodi goes back to taking turns, using the phone's own speech. */
     var takeTurns by flag("takeTurns")
     var liveVoice: String

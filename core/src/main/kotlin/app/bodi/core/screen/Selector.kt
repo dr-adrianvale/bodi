@@ -51,22 +51,44 @@ object TextFinder {
     fun find(screen: ScreenSnapshot, wanted: String): UiNode? {
         val w = norm(wanted)
         if (w.isEmpty()) return null
-        val candidates = screen.nodes.filter { it.enabled && !it.password }
-        val exact = candidates.filter { norm(it.spokenLabel) == w }
-        pick(exact, screen)?.let { return it }
-        if (exact.isNotEmpty()) return null
+        return pick(matching(screen.nodes.filter { it.enabled && !it.password }, w), screen)
+    }
+
+    const val ABSENT = "is not on this screen"
+
+    /** Why [find] found nothing, for the model to act on. */
+    fun why(screen: ScreenSnapshot, wanted: String): String {
+        val found = matching(screen.nodes.filter { !it.password }, norm(wanted))
+        return when {
+            found.isEmpty() -> ABSENT
+            found.none { it.enabled } -> "is there but switched off by the app"
+            else -> "matches several things here, so use ref"
+        }
+    }
+
+    private fun matching(all: List<UiNode>, w: String): List<UiNode> {
+        if (w.isEmpty()) return emptyList()
+        // Copied from a list where it had been cut short.
+        if (w.length > 20 && w.endsWith("…")) return all.filter { norm(it.spokenLabel).startsWith(w.dropLast(1)) }
+        all.filter { norm(it.spokenLabel) == w }.let { if (it.isNotEmpty()) return it }
         val word = Regex("(^|\\W)" + Regex.escape(w) + "(\\W|$)")
-        return pick(candidates.filter { it.spokenLabel.length < 200 && word.containsMatchIn(norm(it.spokenLabel)) }, screen)
+        // "Thumbs up" is often just a picture of one.
+        (Emoji.of(w))?.let { e -> all.filter { Emoji.of(it.spokenLabel) == e }.let { if (it.isNotEmpty()) return it } }
+        return all.filter { it.spokenLabel.length < 200 && word.containsMatchIn(norm(it.spokenLabel)) }
     }
 
     /** One real target, or nothing. Text inside a clickable row resolves to that row. */
     private fun pick(found: List<UiNode>, screen: ScreenSnapshot): UiNode? {
-        val targets = found.mapNotNull { if (it.actionable) it else clickableAround(it, screen) }.distinctBy { it.ref }
+        // What is in front is what they mean.
+        val front = found.filter { it.layer > 0 }.ifEmpty { found }
+        val targets = front.mapNotNull { if (it.actionable) it else clickableAround(it, screen) }.distinctBy { it.ref }
+        // Many apps handle touches themselves and never say that a thing can be pressed. A finger does not care.
+        if (targets.isEmpty()) return front.singleOrNull()
         return targets.singleOrNull() ?: targets.filter { t -> targets.all { it.ref == t.ref || contains(it.bounds, t.bounds) } }.singleOrNull()
     }
 
     private fun clickableAround(n: UiNode, screen: ScreenSnapshot) = screen.nodes
-        .filter { it.clickable && contains(it.bounds, n.bounds) }
+        .filter { it.clickable && it.layer == n.layer && !Place.isWide(it, screen) && contains(it.bounds, n.bounds) }
         .minByOrNull { it.bounds.width.toLong() * it.bounds.height }
 
     private fun contains(outer: Bounds, inner: Bounds) =

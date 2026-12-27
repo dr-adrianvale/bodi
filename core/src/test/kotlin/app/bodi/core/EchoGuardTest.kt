@@ -30,4 +30,14 @@ class EchoGuardTest {
     }
 
     @Test fun `timing is kept while it is silent`() = repeat(20) { assertEquals(640, guard.pass(sound(.01f), .1f).sumOf { it.size }) }
+
+    @Test fun `a word begun just before Bodi falls silent keeps its start`() {
+        repeat(50) { guard.pass(sound(.01f), .1f) }; guard.pass(sound(.15f), .1f)
+        assertEquals(2, guard.pass(sound(.15f), 0f).count { !it.silent() }); assertEquals(1, guard.pass(sound(.15f), 0f).size)
+    }
+
+    @Test fun `real speech is uneven, and its loudest parts are still only an echo`() {
+        val leaked = (0 until 400).count { i -> guard.pass(sound(.2f * .1f * if (i % 12 < 4) 1f else .25f), .2f).any { !it.silent() } && i > 50 }
+        assertEquals(0, leaked); assertTrue("and the user still gets through", List(5) { guard.pass(sound(.04f), .2f) }.flatten().any { !it.silent() })
+    }
 }

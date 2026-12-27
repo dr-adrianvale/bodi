@@ -144,8 +144,9 @@ class PhoneTest {
 
     @Test fun aLockedPhoneKeepsItsSecrets() {
         try {
-            shell("locksettings set-pin 1234"); shell("input keyevent KEYCODE_SLEEP"); SystemClock.sleep(1500); shell("input keyevent KEYCODE_WAKEUP")
-            waitFor("the lock") { BodiService.running!!.locked() }
+            shell("locksettings set-pin 1234")
+            // A call that is still ending keeps a phone from locking.
+            waitFor("the lock", 40_000) { shell("input keyevent KEYCODE_SLEEP"); SystemClock.sleep(1500); shell("input keyevent KEYCODE_WAKEUP"); SystemClock.sleep(1000); BodiService.running!!.locked() }
             ask("what do you remember about me"); waitFor("a refusal") { "Unlock your phone first" in card() }; SystemClock.sleep(500); photo("locked")
             assertTrue("the card must not cover the keypad", overlays().maxBy { it.first.width() }.first.bottom < context.displaySize().y / 2)
             ask("what time is it"); waitFor("the time") { "It's" in card() }
@@ -228,6 +229,161 @@ class PhoneTest {
         } finally { App.of(context).settings.lineStandIn = null; test.runOnMainSync { service.lendMicrophone(true); service.lendMicrophone(false) } }
     }
 
+    // ---- Eyes and hands ------------------------------------------------------------------
+
+    /** "More options" opens a menu in a window of its own, which is where WhatsApp keeps its reactions too. */
+    @Test fun seesAMenuInFrontOfThePageAndPressesIt() = inConversation { m ->
+        shell("am start -a android.settings.MANAGE_ALL_APPLICATIONS_SETTINGS"); waitFor("the list of apps") { "All apps" in appText() || "App info" in appText() }; SystemClock.sleep(1500)
+        m.on(LiveEvent.Heard("Show me the system apps too"))
+        val ms = timed {
+            val menu = m.does("act", """{"steps":[{"do":"tap","words":"More options"}]}""")
+            assertTrue(menu, "popup in front:" in menu && "Show system" in menu.substringBefore("behind the popup")); assertTrue(menu, "a popup opened" in menu)
+        }
+        Log.i(TAG, "a menu opened and read in $ms ms"); m.does("look"); keep(m, "menu")
+        val end = m.does("act", """{"steps":[{"do":"tap","words":"Show system"}]}"""); assertTrue(end, "All 1 done" in end && "popup in front" !in end)
+    }
+
+    @Test fun pressesAPlaceSeenInAPicture() = inConversation { m ->
+        shell("am force-stop com.android.settings"); m.on(LiveEvent.Heard("Open settings and go to connected devices")); m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}""")
+        m.does("look"); keep(m, "marks")
+        val (x, y) = middleOf("Connected devices")
+        val page = m.does("act", """{"steps":[{"do":"tap","x":$x,"y":$y,"what":"connected devices"}]}""")
+        assertTrue(page, "landed on" in page && "Connected devices" in page && "Pair new device" in page)
+        val stale = m.does("act", """{"steps":[{"do":"back"},{"do":"tap","x":$x,"y":$y,"what":"connected devices"}]}"""); assertTrue(stale, "Did 1 of 2" in stale && "picture" in stale)
+    }
+
+    @Test fun holdsAPlaceAndAThing() = inConversation { m ->
+        m.on(LiveEvent.Heard("Hold an empty part of my home screen")); m.does("look")
+        val menu = m.does("act", """{"steps":[{"do":"long_press","x":500,"y":450,"what":"empty part of the home screen"}]}"""); assertTrue(menu, "Widgets" in menu)
+        shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500); val home = m.does("read_screen")
+        val app = listOf("Phone", "Messages", "Messaging", "Chrome", "Camera").first { "\"$it\"" in home }
+        val held = m.does("act", """{"steps":[{"do":"long_press","words":"$app"}]}"""); assertTrue(held, "App info" in held)
+    }
+
+    @Test fun tapsTwice() {
+        knowsZainab()
+        inConversation { m ->
+            shell("am start -a android.intent.action.SENDTO -d smsto:+15550100123 --es sms_body hellohellohellohellohellohellohello"); waitFor("the draft", 30_000) { "hellohello" in appText() }; SystemClock.sleep(1500)
+            m.on(LiveEvent.Heard("Double tap the message box")); val screen = m.does("read_screen")
+            val box = Regex("\\[(\\d+)] field[^\n]*hellohello").find(screen)?.groupValues?.get(1) ?: throw AssertionError(screen)
+            val after = m.does("act", """{"steps":[{"do":"double_tap","ref":$box}]}"""); assertTrue(after, "All 1 done" in after)
+            waitFor("the word to be selected") { nodes().any { it.refresh() && it.isEditable && it.textSelectionEnd > it.textSelectionStart } }
+        }
+    }
+
+    @Test fun severalStepsFromOnePlanAreQuick() = inConversation { m ->
+        m.on(LiveEvent.Heard("Go to connected devices")); shell("am force-stop com.android.settings"); m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}""")
+        var end = ""
+        val ms = timed { end = m.does("act", """{"steps":[{"do":"tap","words":"Connected devices"},{"do":"tap","words":"Pair new device"},{"do":"back"},{"do":"back"}]}""") }
+        Log.i(TAG, "four steps from one plan: $ms ms"); assertTrue(end, "All 4 done" in end)
+    }
+
+    /** The squares are drawn where they are pressed, and a change on the board is noticed while one elsewhere is not. */
+    @Test fun knowsItsWayAroundABoard() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 30)
+        val service = BodiService.running!!; val size = context.displaySize(); val windows = service.getSystemService(android.view.WindowManager::class.java)
+        val side = size.x / 8; val top = (size.y - size.x) / 2; val at = IntArray(2); var piece = "e2"; var ticks = 0; var pressed = ""; lateinit var table: android.view.View
+        val board = app.bodi.core.screen.Board(0, top * 1000 / size.y, 1000, (top + size.x) * 1000 / size.y)
+        test.runOnMainSync {
+            table = object : android.view.View(service) {
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 60f }
+                override fun onDraw(c: android.graphics.Canvas) {
+                    // Android may start the view below the clock, and the board has to be where it is said to be.
+                    c.drawColor(0xFF223344.toInt()); getLocationOnScreen(at); c.translate(-at[0].toFloat(), -at[1].toFloat())
+                    for (i in 0..7) for (j in 0..7) {
+                        paint.color = if ((i + j) % 2 == 0) 0xFFEEEED2.toInt() else 0xFF769656.toInt(); c.drawRect(i * side.toFloat(), top + j * side.toFloat(), (i + 1) * side.toFloat(), top + (j + 1) * side.toFloat(), paint)
+                        if (board.name(i, j) == piece) { paint.color = 0xFF000000.toInt(); c.drawCircle((i + .5f) * side, top + (j + .5f) * side, side * .35f, paint) }
+                    }
+                    paint.color = 0xFFFFFFFF.toInt(); c.drawText("clock $ticks", 60f, top / 2f, paint)
+                }
+                override fun onTouchEvent(e: android.view.MotionEvent): Boolean { if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) pressed = board.name((e.rawX / side).toInt(), ((e.rawY - top) / side).toInt()); return true }
+            }
+            windows.addView(table, android.view.WindowManager.LayoutParams(-1, -1, android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.OPAQUE))
+        }
+        try {
+            SystemClock.sleep(1000)
+            val phone = AndroidPhone(service) { _, block -> block() }
+            kotlinx.coroutines.runBlocking {
+                val s = phone.screen(); val p = phone.picture(s, null, board)!!; File(context.getExternalFilesDir(null), "board.jpg").writeBytes(android.util.Base64.decode(p.jpegBase64, android.util.Base64.DEFAULT))
+                fun show(change: () -> Unit) { test.runOnMainSync { change(); table.invalidate() }; SystemClock.sleep(1200) }
+                show { ticks = 88 }; assertEquals("only the clock moved", false, phone.looksDifferent(board))
+                show { piece = "e4" }; assertEquals("a piece moved", true, phone.looksDifferent(board))
+                phone.picture(s, null, board); assertEquals(setOf("e2", "e4"), phone.moved.toSet())
+                val (x, y) = board.middle("g7")!!; assertTrue(phone.touch(app.bodi.core.action.Touch(x * size.x / 1000, y * size.y / 1000), s)); SystemClock.sleep(500); assertEquals("g7", pressed)
+            }
+        } finally { test.runOnMainSync { windows.removeView(table) } }
+    }
+
+    /** Asked to watch, it sees by itself what opens, and leaves a still screen alone. */
+    @Test fun watchesWhatChanges() = inConversation { m ->
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 30)
+        shell("am force-stop com.android.settings"); shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500); m.seen = null
+        assertTrue("watching" in m.does("watch", """{"minutes":2}""")); waitFor("the first picture") { m.seen != null }; val first = m.seen!!
+        SystemClock.sleep(6000); Log.i(TAG, "a still screen sent another picture: ${m.seen !== first}"); val before = m.seen
+        val ms = timed { shell("am start -a android.settings.SETTINGS"); waitFor("the new screen to be seen") { m.seen !== before } }
+        File(context.getExternalFilesDir(null), "watched.jpg").writeBytes(android.util.Base64.decode(m.seen!!.jpegBase64, android.util.Base64.DEFAULT)); Log.i(TAG, "saw a new screen by itself: $ms ms")
+        val phone = AndroidPhone(BodiService.running!!) { _, block -> block() }
+        kotlinx.coroutines.runBlocking { phone.glimpse(); SystemClock.sleep(3000); Log.i(TAG, "one glimpse: ${timed { kotlinx.coroutines.runBlocking { phone.glimpse() } }} ms") }
+        m.does("watch", """{"on":false}""")
+    }
+
+    /** Whatever the network allows here, an answer comes back without a browser. */
+    @Test fun looksThingsUpWithoutABrowser() = inConversation { m ->
+        val before = front(); m.on(LiveEvent.Heard("Search the internet for the capital of Ghana"))
+        var found = ""; val ms = timed { found = m.does("web", """{"question":"capital of Ghana"}""") }
+        Log.i(TAG, "looked up in $ms ms: ${found.take(200)}"); assertTrue(found, "Accra" in found); assertEquals(before, front())
+    }
+
+    /** An emulator's microphone hears nothing real, so this is about it being opened differently and back, and about who is believed. */
+    @Test fun hearsWhatIsPlayingOnlyWhenAsked() = inConversation { m ->
+        fun recording() = shell("dumpsys audio").lines().filter { "app.bodi" in it && "src:" in it }.takeLast(2).joinToString()
+        Log.i(TAG, "before: ${recording()}"); m.on(LiveEvent.Heard("Bodi, are you hearing this?"))
+        val told = m.does("listen_in"); assertTrue(told, "can now hear" in told)
+        SystemClock.sleep(2500); Log.i(TAG, "listening in: ${recording()}"); val before = m.sound; waitFor("the sound to go on") { m.sound > before }
+        m.on(LiveEvent.Heard(" now open settings")); assertTrue("a video asks for nothing", "Not done" in m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}"""))
+        m.does("listen_in", """{"on":false}"""); SystemClock.sleep(2500); Log.i(TAG, "after: ${recording()}"); val then = m.sound; waitFor("the sound to go on") { m.sound > then }
+        m.on(LiveEvent.Heard("Open settings")); assertTrue("Not done" !in m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}"""))
+    }
+
+    private fun inConversation(block: (Model) -> Unit) {
+        val m = Model(); val service = BodiService.running!!; App.of(context).settings.lineStandIn = m
+        try { test.runOnMainSync { service.orbTapped() }; waitFor("sound from the microphone") { m.sound > 0 }; block(m); m.does("goodbye"); waitFor("the end of the conversation") { quiet() } }
+        finally { App.of(context).settings.lineStandIn = null; test.runOnMainSync { service.lendMicrophone(true); service.lendMicrophone(false) } }
+    }
+
+    /** Where something is, as a model would say it. */
+    private fun middleOf(words: String): Pair<Int, Int> {
+        val r = android.graphics.Rect(); nodes().first { it.refresh() && it.isVisibleToUser && it.text?.toString() == words }.getBoundsInScreen(r)
+        return context.displaySize().let { r.centerX() * 1000 / it.x to r.centerY() * 1000 / it.y }
+    }
+
+    /** What the model was shown, to be looked at afterwards. */
+    private fun keep(m: Model, name: String) {
+        val p = m.seen
+        if (android.os.Build.VERSION.SDK_INT >= 30) assertTrue("a picture was sent", p != null)
+        if (p != null) File(context.getExternalFilesDir(null), "$name.jpg").writeBytes(android.util.Base64.decode(p.jpegBase64, android.util.Base64.DEFAULT))
+    }
+
+    /** Bodi may not call by itself here, so the phone's own app has to be used, and only after a yes. */
+    @Test fun callsThroughThePhonesOwnApp() {
+        knowsZainab(); val m = Model(); val service = BodiService.running!!
+        App.of(context).settings.lineStandIn = m
+        try {
+            assertTrue("this tests having no permission", "android.permission.CALL_PHONE: granted=true" !in shell("dumpsys package app.bodi"))
+            test.runOnMainSync { service.orbTapped() }; waitFor("sound from the microphone") { m.sound > 0 }
+            m.on(LiveEvent.Heard("Call Zainab"))
+            val question = m.does("built_in", """{"request":"call Zainab"}"""); assertTrue(question, "Call Zainab?" in question)
+            assertTrue("nothing is dialled without a yes", "dialer" !in front())
+            m.on(LiveEvent.Voice(tone(300))); m.on(LiveEvent.Said("Call Zainab?")); m.on(LiveEvent.TurnOver); SystemClock.sleep(1000); m.on(LiveEvent.Heard("Yes"))
+            // Bodi leaves the line as soon as a call begins, sometimes before it has said so.
+            val audio = service.getSystemService(android.media.AudioManager::class.java); var end: String? = null
+            m.asks("answered", """{"answer":"yes"}"""); waitFor("the call or a reply", 30_000) { end = m.reply() ?: if (audio.mode in 1..3) "Calling Zainab" else null; end != null }
+            Log.i(TAG, "calling: $end"); photo("calling")
+            assertTrue(end, "Calling Zainab" in end!! || "number is ready" in end!!)
+        } finally { shell("input keyevent KEYCODE_ENDCALL"); SystemClock.sleep(3000); shell("input keyevent KEYCODE_WAKEUP"); App.of(context).settings.lineStandIn = null; test.runOnMainSync { BodiService.running?.stop() }; shell("input keyevent KEYCODE_HOME") }
+    }
+
     @Test fun theCheckUpSaysWhatWorks() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitFor("the app") { "Set up" in appText() || "Just say" in appText() }
         press("Settings"); waitFor("the settings") { "Check Bodi" in appText() }; press("Check Bodi")
@@ -235,11 +391,13 @@ class PhoneTest {
     }
 
     private inner class Model : Line {
-        @Volatile var sound = 0; private var out: (LiveEvent) -> Unit = {}; private var ids = 0
+        @Volatile var sound = 0; @Volatile var seen: app.bodi.core.action.Picture? = null; private var out: (LiveEvent) -> Unit = {}; private var ids = 0
         private val results = java.util.concurrent.LinkedBlockingQueue<String>()
         fun on(e: LiveEvent) = out(e)
+        fun asks(name: String, json: String) = on(LiveEvent.Calls(listOf(LiveCall("c${ids++}", name, Json.parseToJsonElement(json) as JsonObject))))
+        fun reply(): String? = results.poll()
         fun does(name: String, json: String = "{}"): String {
-            on(LiveEvent.Calls(listOf(LiveCall("c${ids++}", name, Json.parseToJsonElement(json) as JsonObject))))
+            asks(name, json)
             return results.poll(30, java.util.concurrent.TimeUnit.SECONDS) ?: throw AssertionError("No answer to $name. Card: ${card()}")
         }
         override fun open(setup: LiveSetup, on: (LiveEvent) -> Unit): Wire {
@@ -247,7 +405,7 @@ class PhoneTest {
             return object : Wire {
                 override fun sound(pcm: ByteArray) { sound += pcm.size }
                 override fun words(text: String) = Unit
-                override fun picture(picture: app.bodi.core.action.Picture) = Unit
+                override fun picture(picture: app.bodi.core.action.Picture) { seen = picture }
                 override fun answer(call: LiveCall, result: String) { results += result }
                 override fun close() = Unit
             }
@@ -264,6 +422,36 @@ class PhoneTest {
         // The first start of the messaging app can take a slow emulator half a minute, which is not what this tests.
         shell("am start -a android.intent.action.SENDTO -d smsto:+15550100123"); waitFor("the messaging app", 90_000) { "SMS" in appText() || nodes().any { it.isEditable } }
         shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500)
+    }
+
+    /** WhatsApp is not on an emulator, so a plain view stands in for its microphone button. The touches are Android's own. */
+    @Test fun theFingerStaysDownUntilARecordingLocks() {
+        class Touch(val action: Int, val x: Float, val y: Float, val at: Long)
+        val service = BodiService.running!!; val size = context.displaySize(); val windows = service.getSystemService(android.view.WindowManager::class.java)
+        val touches = java.util.Collections.synchronizedList(ArrayList<Touch>()); lateinit var pad: android.view.View
+        test.runOnMainSync {
+            pad = object : android.view.View(service) { override fun onTouchEvent(e: android.view.MotionEvent): Boolean { touches += Touch(e.actionMasked, e.rawX, e.rawY, e.eventTime); return true } }
+            windows.addView(pad, android.view.WindowManager.LayoutParams(-1, -1, android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, android.graphics.PixelFormat.TRANSLUCENT))
+        }
+        try {
+            SystemClock.sleep(800)
+            val mic = app.bodi.core.screen.Bounds(size.x - 200, size.y * 3 / 4, size.x - 100, size.y * 3 / 4 + 100)
+            fun hold(lock: () -> Boolean): Boolean { touches.clear(); return kotlinx.coroutines.runBlocking { SlideToLock(service).run(mic, size.x, size.y) { lock() } }.also { SystemClock.sleep(300) } }
+            fun one(): Pair<Touch, Touch> {
+                val all = touches.toList(); Log.i(TAG, "touches: " + all.joinToString { "${it.action} ${it.x.toInt()},${it.y.toInt()} ${it.at - all[0].at}" })
+                assertEquals("one finger, once", listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP), all.map { it.action }.filter { it != android.view.MotionEvent.ACTION_MOVE }); return all.first() to all.last()
+            }
+            var looks = 0
+            val locked = hold { ++looks >= 5 }
+            assertTrue("it locks. Looked $looks times, touches: ${touches.map { "${it.action} ${it.x.toInt()},${it.y.toInt()}" }}\n" + shell("logcat -d -t 400 *:W").lines().filter { l -> listOf("esture", "MotionEventInjector", "ontinue").any { it in l } }.joinToString("\n"), locked)
+            one().let { (down, up) ->
+                assertEquals(mic.centerX.toFloat(), down.x, 2f); assertEquals(mic.centerY.toFloat(), down.y, 2f)
+                assertTrue("held for ${up.at - down.at} ms", up.at - down.at >= 1200); assertTrue("let go higher up", up.y < down.y - size.y / 6); assertEquals("and straight above", down.x, up.x, 2f)
+            }
+            assertTrue("it does not lock", !hold { false })
+            one().let { (down, up) -> assertTrue("slid aside before letting go: ${up.x}", up.x < size.x / 4f); assertEquals(down.y, up.y, 2f) }
+        } finally { test.runOnMainSync { windows.removeView(pad) } }
     }
 
     @Test fun theOrbStaysClearOfATallCard() {

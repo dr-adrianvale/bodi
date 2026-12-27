@@ -62,6 +62,7 @@ sealed interface Intent {
     data class CancelReminder(val about: String) : Intent
     /** [text] is empty if they did not say what to write. */
     data class Message(val who: String, val text: String, val app: MessageApp?) : Intent
+    data class VoiceNote(val who: String) : Intent
     data class CheckOn(val who: String) : Intent
     data class KeepInTouch(val who: String, val everyDays: Int) : Intent
     data class Teach(val goal: String) : Intent
@@ -131,8 +132,8 @@ object Reflex {
     private val VOICE = rx("(?:change|switch) (?:your |the )?voice|(?:use|try) (?:a |an )?(?:different|another|new|nicer|better) voice|next voice")
     private val FASTER = rx("(?:speak|talk|go) (?:faster|quicker)")
     private val SLOWER = rx("(?:speak|talk|go) (?:slower|more slowly|slowly)|slow down")
-    private val WATCH_ON = rx("(?:start )?(?:watch|listen|scroll)(?:ing)? (?:this |along )?with me")
-    private val WATCH_OFF = rx("stop (?:watching|listening)(?: with me)?")
+    private val WATCH_ON = rx("(?:start )?(?:watch|listen|scroll)(?:ing)? (?:this |along )?with me|(?:are you |can you )?hear(?:ing)? (?:this|that)|listen to $THIS")
+    private val WATCH_OFF = rx("stop (?:watching|listening)(?: with me| to $THIS)?")
     private val BACK = rx("(?:go |take me )?back|previous (?:screen|page)|(?:leave|exit|close|get out of) (?:this|that|the)(?: [\\p{L}']{1,20}){0,2} (?:chat|conversation|page|screen)|(?:leave|exit|close) (?:this|that|the) (?:chat|conversation|page|screen)")
     private val HOME = rx("(?:(?:go|take me) (?:to (?:the )?)?)?home(?: ?screen)?")
     private val RECENTS = rx("(?:show |open )?(?:my )?recent(?:s| apps)|switch apps?")
@@ -147,6 +148,8 @@ object Reflex {
     private val REMIND_WHEN = rx("remind me ($WHEN?) (?:to|about|that) (.+)")
     private val MESSAGE = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms|tell)(?: message)?(?: to)? (.{1,40}?)(?: on (whatsapp|sms))?(?:,? (?:saying|to say|that says|and say|and tell (?:him|her|them)|that)|:) (.{1,1000})")
     private val MESSAGE_TO = rx("(?:(?:send|write) (?:a |an )?)?(message|whatsapp|text|sms)(?: message)?(?: to)? (?!me\\b|messages?\\b|an? |the |this\\b|that\\b|it\\b)([\\p{L}'-]+(?: [\\p{L}'-]+){0,2}?)(?: on (whatsapp|sms))?")
+    private const val NOTE = "(?:voice|audio)[ -]?(?:note|message|recording)"
+    private val VOICE_NOTE = rx("(?:send|record|leave|make)(?: me)? (?:a |an )?$NOTE (?:to|for) (.{1,40}?)(?: on whatsapp)?|(?:send|leave|record) (.{1,40}?) (?:a |an )$NOTE(?: on whatsapp)?|(?:$NOTE) (?!to\\b|for\\b)(.{1,40}?)")
     private val CHECK_ON = rx("check (?:up |in )?(?:on|with) (.{1,40}?)")
     private val TOUCH = rx("(?:remind me to |help me )?(?:check (?:up |in )?(?:on|with)|keep in touch with|stay in touch with|message|call) (.{1,40}?) every (?:(\\d{1,2}|two|three|four|other) )?(day|week|month)s?")
     private val FORGET = rx("(?:stop reminding me|don'?t remind me)(?: (?:to|about))? (.{2,80})|(?:cancel|delete|remove|stop) (?:the |my )?(.{2,80}?) reminders?|(?:cancel|delete|remove|stop) (?:the |my )?reminders? (?:to|about|for) (.{2,80})")
@@ -264,6 +267,7 @@ object Reflex {
         FIND.matchEntire(s)?.let { return Intent.Find(it.groupValues[1].trim(), if (s.startsWith("google", true)) "google" else null) }
         // Who, but not what. They are asked for the words.
         MESSAGE_TO.matchEntire(s)?.let { m -> message(m.groupValues[1], m.groupValues[2], m.groupValues[3], "")?.let { return it } }
+        VOICE_NOTE.matchEntire(s)?.let { m -> m.groupValues.drop(1).first { it.isNotBlank() }.trim().takeUnless { it.equals("me", true) || PRONOUN.matches(it) || " and " in it }?.let { return Intent.VoiceNote(it) } }
         CHECK_ON.matchEntire(s)?.let { return Intent.CheckOn(it.groupValues[1].trim()) }
         CALL.matchEntire(s)?.takeIf { !PRONOUN.matches(it.groupValues[1]) }?.let { return Intent.Call(it.groupValues[1].trim()) }
         OPEN.matchEntire(s)?.let { return Intent.OpenApp(it.groupValues[1].trim()) }

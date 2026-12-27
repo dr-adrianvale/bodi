@@ -41,4 +41,9 @@ class ReflexTest {
         at("sunday evening", 27, 18, 30); at("in 2 days at 10am", 27, 10); at("saturday at 8:15 pm", 26, 20, 15); at("at 9am", 26, 9)
         for (s in listOf("soon", "when i get home", "tomorrow at 25", "yesterday", "in 0 minutes", "today at 9am", "every day")) assertNull(s, WhenParser.parse(s, now))
     }
+
+    @Test fun `listening to a video is asked for in many ways`() {
+        for (s in listOf("Bodi, are you hearing this?", "can you hear this", "listen to this video")) assertEquals(s, I.WatchWithMe(true), Reflex.understand(s))
+        assertEquals(I.WatchWithMe(false), Reflex.understand("stop listening to that")); assertEquals(I.CanYouHear, Reflex.understand("can you hear me"))
+    }
 }

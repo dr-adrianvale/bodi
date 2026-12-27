@@ -20,7 +20,7 @@ enum class Provider(
     ),
     GEMINI(
         "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-flash-lite-latest", "gemini-flash-latest", "https://aistudio.google.com/apikey",
-        "Has a free plan with daily limits. On the free plan, Google may use what Bodi sends, including words on your screen, to improve its products. $NO_SEARCH", Dialect.GEMINI,
+        "Has a free plan with daily limits. On the free plan, Google may use what Bodi sends, including words on your screen, to improve its products. Looks things up with Google when your plan allows it, and otherwise in Wikipedia and world news.", Dialect.GEMINI,
     ),
     OPENAI(
         "OpenAI", "https://api.openai.com/v1", "gpt-6-luna", "gpt-6.2-sol", "https://platform.openai.com/api-keys",

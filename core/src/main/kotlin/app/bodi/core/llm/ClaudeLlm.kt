@@ -44,8 +44,21 @@ class ClaudeLlm(
             put("anthropic-version", "2026-10-21")
             if (request.tier == Tier.DEEP) put("anthropic-beta", "server-side-fallback-2026-07-01")
         }
-        sse.post("$baseUrl/v1/messages", headers, body(request).toString(), reader::accept)
+        sse.post("$baseUrl/v1/messages", headers, body(request).toString(), onData = reader::accept)
         return reader.reply()
+    }
+
+    override suspend fun lookUp(question: String): Reply? {
+        var messages = listOf(Message(Role.USER, question))
+        val sources = ArrayList<Source>()
+        repeat(3) {
+            val r = ask(Request(LOOK_UP, messages, webSearch = true, maxTokens = 1500))
+            sources += r.sources
+            // A long search pauses, and goes on when it is sent back.
+            if (r.stop != Stop.PAUSED) return Reply(r.message, r.stop, sources)
+            messages = messages + r.message
+        }
+        return null
     }
 
     internal fun body(r: Request): JsonObject = buildJsonObject {

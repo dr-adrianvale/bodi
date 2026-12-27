@@ -1,5 +1,6 @@
 package app.bodi.core.safety
 
+import app.bodi.core.screen.Buttons
 import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.UiNode
 
@@ -10,11 +11,14 @@ object Conversation {
     private val TO_IDS = setOf("to", "to_field", "recipients", "recipient", "recipients_view", "recipient_text_view")
     private val TO = Regex("(?:to|recipients?|para|à|an|a)(?: *:)?", RegexOption.IGNORE_CASE)
 
-    fun recipient(screen: ScreenSnapshot): String? {
+    fun recipient(screen: ScreenSnapshot): String? = named(if (screen.popup) screen.copy(nodes = screen.nodes.sortedBy { it.layer }) else screen)
+
+    private fun named(screen: ScreenSnapshot): String? {
         screen.nodes.firstOrNull { it.shortId.removeSuffix("_container") in NAME_IDS && it.spokenLabel.isNotBlank() }?.let { return nameIn(it).take(60) }
         screen.nodes.firstOrNull { isToField(it) }?.let { to -> return to.text.trim().takeIf { it.isNotEmpty() && it != to.hint }?.take(60) }
         // Only a chat has a single compose box. With none, or several, a header is just a page title.
-        if (screen.nodes.count { it.editable && !it.password } != 1) return null
+        val front = screen.nodes.minOfOrNull { it.layer } ?: return null
+        if (screen.nodes.count { it.editable && !it.password && it.layer == front } != 1 && Buttons.recording(screen) == null) return null
         val top = screen.height / 7
         return screen.nodes.firstOrNull {
             val name = nameIn(it)

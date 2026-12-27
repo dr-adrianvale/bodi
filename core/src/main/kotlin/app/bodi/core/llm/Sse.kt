@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 /** Sends JSON, reads server-sent events. Stopping the coroutine closes the connection at once. */
 internal class Sse(private val client: OkHttpClient) {
 
-    suspend fun post(url: String, headers: Map<String, String>, body: String, onData: (String) -> Unit) {
+    suspend fun post(url: String, headers: Map<String, String>, body: String, tries: Int = 3, onData: (String) -> Unit) {
         var attempt = 0
         while (true) {
             var received = false
@@ -27,7 +27,7 @@ internal class Sse(private val client: OkHttpClient) {
                 return once(url, headers, body) { received = true; onData(it) }
             } catch (e: LlmException) {
                 // Once words have been spoken a retry would say them twice.
-                if (!e.retryable || received || ++attempt > 2) throw e
+                if (!e.retryable || received || ++attempt >= tries) throw e
                 delay(400L * attempt * attempt)
             }
         }

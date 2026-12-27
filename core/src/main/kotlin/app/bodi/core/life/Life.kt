@@ -47,6 +47,8 @@ data class Life(
     val facts: List<Fact> = emptyList(),
     val history: List<Event> = emptyList(),
     val keepHistory: Boolean = true,
+    /** What Bodi has worked out about using the apps on this phone. */
+    val lessons: List<Lesson> = emptyList(),
     /** A long task that was stopped part-way. */
     val unfinished: Unfinished? = null,
 ) {
@@ -103,7 +105,7 @@ class LifeStore(private val file: File) {
 
     /** Unique even when two things are saved in the same millisecond. */
     @Synchronized
-    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
+    fun newId(now: Long) = maxOf(now, (life.saved.map { it.id } + life.reminders.map { it.id } + life.facts.map { it.id } + life.history.map { it.id } + life.lessons.map { it.id } + listOfNotNull(life.unfinished?.id)).maxOrNull()?.plus(1) ?: 0)
 
     private fun load(): Life {
         if (!file.exists()) return Life()

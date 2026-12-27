@@ -73,7 +73,7 @@ class BrainTest {
 
     private fun chat(draft: String) = screen("com.whatsapp", node(0, "Ada Obi", id = "com.whatsapp:id/conversation_contact_name", click = false, y = 50), node(1, draft, edit = true), node(2, desc = "Send", id = "com.whatsapp:id/send"))
     @Test fun sendsWhatsAppWithNoModelOnlyAfterYes() = runTest {
-        body.people = listOf(Contact("Ada Obi", "+233 20 1234567")); val phone = FakePhone(home); phone.onOpen["url"] = { chat("I'm late") }
+        body.people = listOf(Contact("Ada Obi", "+233 20 1234567")); val phone = FakePhone(home); phone.onOpen["url"] = { chat("I'm late") }; phone.onTap["Send"] = { chat("") }
         val store = LifeStore(tmp.root.resolve("s.json")); store.update { it.copy(friends = listOf(Friend("Ada", 7, 0))) }
         val b = bodi(phone, null, store); b.hear("message Ada saying I'm late"); runCurrent()
         assertEquals("Send “I'm late” to Ada Obi?", body.question); assertFalse("tap Send" in phone.log); assertTrue("phone=233201234567&text=I%27m%20late" in phone.log[0])

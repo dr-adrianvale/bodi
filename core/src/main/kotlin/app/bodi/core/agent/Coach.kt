@@ -3,6 +3,8 @@ package app.bodi.core.agent
 import app.bodi.core.action.Direction
 import app.bodi.core.action.Phone
 import app.bodi.core.action.SystemKey
+import app.bodi.core.action.Touch
+import app.bodi.core.screen.Bounds
 import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.Selector
 import app.bodi.core.screen.UiNode
@@ -29,6 +31,13 @@ class CoachPhone(
 
     override suspend fun tap(node: UiNode, on: ScreenSnapshot) = guide(node, null) { moved(on, it) }
     override suspend fun longPress(node: UiNode, on: ScreenSnapshot) = guide(node, "Press and hold it for a second.") { moved(on, it) }
+
+    /** Only ever shown, like everything else here. */
+    override suspend fun touch(touch: Touch, on: ScreenSnapshot): Boolean {
+        val r = on.width / 14
+        val how = when { touch.times > 1 -> "Tap it twice, quickly."; touch.toX != touch.x || touch.toY != touch.y -> "Put your finger here and slide it."; touch.ms >= Touch.HOLD -> "Press and hold it for a second."; else -> null }
+        return guide(UiNode(-1, "", bounds = Bounds(touch.x - r, touch.y - r, touch.x + r, touch.y + r)), how) { moved(on, it) }
+    }
 
     override suspend fun type(node: UiNode, on: ScreenSnapshot, text: String): Boolean {
         val field = Selector.of(node, on)

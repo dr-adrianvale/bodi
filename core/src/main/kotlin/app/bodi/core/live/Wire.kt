@@ -38,8 +38,16 @@ sealed interface LiveEvent {
     data class Said(val text: String) : LiveEvent
     /** The user spoke over it. Anything still to be played is out of date. */
     data object Interrupted : LiveEvent
+    /** It has said one thing, and may go on to do or say more. */
+    data object Paused : LiveEvent
     data object TurnOver : LiveEvent
+    /** Whether it is still thinking or working in the background, even if it has gone quiet. */
+    data class Thinking(val on: Boolean) : LiveEvent
     class Calls(val calls: List<LiveCall>) : LiveEvent
+    /** It no longer wants these, and will not take their results. */
+    data class Dropped(val ids: List<String>) : LiveEvent
+    /** The server will hang up in this many milliseconds, as it does about every ten minutes. */
+    data class Leaving(val ms: Long) : LiveEvent
     /** With this, a dropped conversation carries on where it was. */
     data class Handle(val value: String) : LiveEvent
     /** [code] is the server's, or 0 if it was never reached. */
@@ -56,7 +64,7 @@ interface Wire {
 }
 
 /** What a line is opened with. */
-class LiveSetup(val model: String, val system: String, val tools: List<ToolSpec>, val voice: String, val search: Boolean, val handle: String?)
+class LiveSetup(val model: String, val system: String, val tools: List<ToolSpec>, val voice: String, val handle: String?, /** Plans in the background while it talks. */ val thinks: Boolean = true)
 
 fun interface Line {
     /** Returns at once. [on] is called from another thread, always in order, and ends with [LiveEvent.Closed]. */
@@ -66,7 +74,7 @@ fun interface Line {
 /** Google's Gemini Live, over one web socket that stays open for the whole conversation. */
 class GeminiLine(private val key: String, private val url: String = URL, client: OkHttpClient = Sse.defaultClient) : Line {
     // Pings notice a connection that has died without saying so, as when leaving Wi-Fi.
-    private val client = client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(15, TimeUnit.SECONDS).build()
+    private val client = client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).pingInterval(8, TimeUnit.SECONDS).build()
 
     override fun open(setup: LiveSetup, on: (LiveEvent) -> Unit): Wire {
         val socket = client.newWebSocket(
@@ -107,13 +115,14 @@ class GeminiLine(private val key: String, private val url: String = URL, client:
                 put("model", "models/${s.model}")
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add(JsonPrimitive("AUDIO")) }
+                    // The least that plans several steps and uses tools in the background while it goes on talking. More would only be slower.
+                    if (s.thinks) putJsonObject("thinkingConfig") { put("thinkingLevel", "LOW") }
                     putJsonObject("speechConfig") { putJsonObject("voiceConfig") { putJsonObject("prebuiltVoiceConfig") { put("voiceName", s.voice) } } }
                 }
                 putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", s.system) } } }
                 putJsonArray("tools") {
-                    if (s.search) addJsonObject { putJsonObject("googleSearch") {} }
                     addJsonObject {
-                        putJsonArray("functionDeclarations") { s.tools.forEach { t -> addJsonObject { put("name", t.name); put("description", t.description); if (takesAnything(t)) put("parameters", plain(t.schema)) } } }
+                        putJsonArray("functionDeclarations") { s.tools.forEach { t -> addJsonObject { put("name", t.name); put("description", t.description); put("behavior", "NON_BLOCKING"); if (takesAnything(t)) put("parameters", plain(t.schema)) } } }
                     }
                 }
                 // Both sides as text too: for the card, and so that a yes can be checked.
@@ -121,7 +130,8 @@ class GeminiLine(private val key: String, private val url: String = URL, client:
                 putJsonObject("outputAudioTranscription") {}
                 putJsonObject("sessionResumption") { s.handle?.let { put("handle", it) } }
                 // Without this a conversation is cut off after a quarter of an hour.
-                putJsonObject("contextWindowCompression") { putJsonObject("slidingWindow") {} }
+                // Old screens are most of it, and carrying fewer of them means quicker answers.
+                putJsonObject("contextWindowCompression") { put("triggerTokens", 60_000); putJsonObject("slidingWindow") { put("targetTokens", 25_000) } }
             }
         }
 
@@ -143,14 +153,19 @@ class GeminiLine(private val key: String, private val url: String = URL, client:
                     // What it was saying is out of date before whatever comes next.
                     if (c.yes("interrupted")) add(LiveEvent.Interrupted)
                     (c.obj("modelTurn")?.get("parts") as? JsonArray)?.forEach { p ->
-                        (p as? JsonObject)?.obj("inlineData")?.str("data")?.let { d -> runCatching { Base64.getDecoder().decode(d) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { add(LiveEvent.Voice(it)) } }
+                        // A turn can start with a scrap of silence, which is not yet speech.
+                        (p as? JsonObject)?.obj("inlineData")?.str("data")?.let { d -> runCatching { Base64.getDecoder().decode(d) }.getOrNull()?.takeIf { v -> v.isNotEmpty() && (v.size > 4 || v.any { it.toInt() != 0 }) }?.let { add(LiveEvent.Voice(it)) } }
                     }
                     c.obj("outputTranscription")?.str("text")?.let { add(LiveEvent.Said(it)) }
+                    if (c.yes("generationComplete")) add(LiveEvent.Paused)
+                    c.str("interactionStatus")?.let { add(LiveEvent.Thinking(it == "IN_PROGRESS")) }
                     if (c.yes("turnComplete")) add(LiveEvent.TurnOver)
                 }
                 (m.obj("toolCall")?.get("functionCalls") as? JsonArray)?.mapNotNull { it as? JsonObject }?.takeIf { it.isNotEmpty() }?.let { calls ->
                     add(LiveEvent.Calls(calls.map { LiveCall(it.str("id").orEmpty(), it.str("name").orEmpty(), it.obj("args") ?: JsonObject(emptyMap())) }))
                 }
+                (m.obj("toolCallCancellation")?.get("ids") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.isNotEmpty() }?.let { add(LiveEvent.Dropped(it)) }
+                m.obj("goAway")?.let { add(LiveEvent.Leaving(((it.str("timeLeft")?.removeSuffix("s")?.toDoubleOrNull() ?: 10.0) * 1000).toLong())) }
                 m.obj("sessionResumptionUpdate")?.takeIf { it.yes("resumable") }?.str("newHandle")?.takeIf { it.isNotEmpty() }?.let { add(LiveEvent.Handle(it)) }
             }
         }

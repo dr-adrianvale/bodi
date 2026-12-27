@@ -16,7 +16,8 @@ object LabelGuesser {
         "delete" to "delete", "trash" to "delete", "edit" to "edit", "add" to "add", "plus" to "add", "fab" to "main action",
         "play" to "play", "pause" to "pause", "next" to "next", "prev" to "previous", "home" to "home",
         "cart" to "cart", "bookmark" to "bookmark", "save" to "save", "download" to "download", "refresh" to "refresh",
-        "filter" to "filter", "emoji" to "emoji", "bell" to "notifications", "notification" to "notifications",
+        "filter" to "filter", "emoji" to "emoji", "reaction" to "reaction", "reactions" to "reaction", "react" to "reaction",
+        "sticker" to "sticker", "stickers" to "stickers", "gif" to "GIF", "shutter" to "take a picture", "capture" to "take a picture", "bell" to "notifications", "notification" to "notifications",
     ).toMap()
 
     fun guess(n: UiNode): String? {

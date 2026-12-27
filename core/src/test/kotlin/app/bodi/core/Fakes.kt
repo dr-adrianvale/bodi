@@ -21,6 +21,7 @@ class FakePhone(var now: ScreenSnapshot) : Phone {
     var beforeScreen: (() -> Unit)? = null
     override suspend fun screen(): ScreenSnapshot { beforeScreen?.invoke(); return now }
     var onPicture: (() -> Unit)? = null
+    var glimpse: (() -> app.bodi.core.live.Glimpse?)? = null; override suspend fun glimpse() = glimpse?.invoke()
     override suspend fun picture(): Picture? { onPicture?.invoke(); return Picture("aGk=", 1, 1) }
     override suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean {
         val k = node.spokenLabel.ifBlank { node.shortId }; log += "tap $k"; onTap[k]?.let { now = it() }; return true
@@ -36,6 +37,9 @@ class FakePhone(var now: ScreenSnapshot) : Phone {
     override fun isApp(name: String) = name.lowercase() in onOpen
     override suspend fun openUrl(url: String): Boolean { log += "url $url"; onOpen["url"]?.let { now = it() }; return true }
     override suspend fun settle(before: ScreenSnapshot, timeoutMs: Long) = now
+    /** What the screen shows once the microphone button is held and slid. */
+    var onHold: (() -> ScreenSnapshot)? = null
+    override suspend fun lockRecording(mic: UiNode, on: ScreenSnapshot, locked: suspend () -> Boolean): Boolean { log += "record with ${mic.spokenLabel.ifBlank { mic.shortId }}"; onHold?.let { now = it() }; return locked() }
 }
 
 class FakeLlm(vararg script: Reply) : Llm {
@@ -72,10 +76,22 @@ class FakeBody : Body {
     var notes: List<app.bodi.core.assist.Note>? = null; override fun waiting() = notes
     val replies = ArrayList<String>(); val calls = ArrayList<String>(); var ringing = false; var isLocked = false; var hey: Boolean? = null; var learning = 0
     override fun reply(to: app.bodi.core.assist.Note, text: String) = (notes.orEmpty().any { it.key == to.key }).also { if (it) replies += "${to.title}: $text" }
-    override fun call(number: String) = calls.add(number)
+    override var sendsOrders = false
+    var mayCall = true; var maySeeContacts = true
+    override fun call(number: String) = mayCall && calls.add(number)
+    override fun mayReadContacts(ask: Boolean) = maySeeContacts
     override fun answerCall() = ringing; override fun hangUp() = ringing; override fun locked() = isLocked
     override var voiceOnly = false; override fun heyBodi(on: Boolean) { hey = on }; override fun learnVoice() { learning++ }
     override fun pointAt(node: UiNode) { said += "point ${node.spokenLabel}" }
     override fun say(instruction: String) { said += instruction }
     override fun clear() {}
+    /** Bodi's own ears and mouth. [level] is how loud the user is, second by second. */
+    class Ears : app.bodi.core.note.Quietly {
+        val log = ArrayList<String>(); var lends = true; var level: () -> Float? = { null }; val away get() = log.lastOrNull().let { it == "lend" || it == "speak now" }
+        override suspend fun lend() = lends.also { if (it) log += "lend" }
+        override fun speakNow() { log += "speak now" }
+        override fun level() = level.invoke()
+        override fun back() { if (away) log += "back" }
+    }
+    val ears = Ears(); override val quietly get() = ears
 }

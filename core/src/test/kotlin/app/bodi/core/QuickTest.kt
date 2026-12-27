@@ -30,7 +30,7 @@ class QuickTest {
         b.overhear("open what"); b.overhear("open WhatsApp"); b.overhear("open WhatsApp"); runCurrent()
         assertEquals(listOf("open WhatsApp"), phone.log); assertTrue("says nothing until they finish", body.said.isEmpty())
         b.hear("Open WhatsApp."); runCurrent()
-        assertEquals(listOf("open WhatsApp"), phone.log); assertEquals("WhatsApp.", body.said.last())
+        assertEquals(listOf("open WhatsApp"), phone.log); assertEquals("WhatsApp is open. What next?", body.said.last())
         b.hear("open WhatsApp"); runCurrent(); assertEquals("asked again, it opens again", 2, phone.log.size)
     }
 

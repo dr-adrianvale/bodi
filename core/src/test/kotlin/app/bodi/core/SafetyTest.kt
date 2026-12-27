@@ -3,6 +3,7 @@ package app.bodi.core
 import app.bodi.core.action.*
 import app.bodi.core.action.Target
 import app.bodi.core.claims.*
+import app.bodi.core.life.Lessons
 import app.bodi.core.safety.*
 import app.bodi.core.screen.*
 import kotlinx.coroutines.test.runTest
@@ -77,5 +78,17 @@ class SafetyTest {
         }
         val r = TreeFlattener().flatten(listOf(R("root", kids = arrayOf(R("android.view.ViewGroup", clickable = true, kids = arrayOf(R("t", "Ada"), R("t", "hi"))), R("e", "secret", editable = true, password = true)))), 100, 100).nodes
         assertEquals(2, r.size); assertEquals("Ada · hi", r[0].spokenLabel); assertEquals("", r[1].text)
+    }
+
+    @Test fun `opening the choice of where to share is free, and sharing itself is not`() {
+        fun share(label: String, vararg more: UiNode) = gate.judge(Step.Tap(Target.Ref(9)), node(9, label), screen("com.example.app", node(9, label), *more), "share this") is Verdict.Go
+        assertTrue(share("Share")); assertTrue(share("Share 1,204")); assertTrue(share("Share video"))
+        assertFalse(share("Share", node(1, "", "EditText", edit = true))); assertFalse(share("Share", node(1, "Your story"))); assertFalse(share("Share", node(1, "Share your location for 1 hour?")))
+        assertFalse(share("Share now")); assertFalse(share("Share to Facebook")); assertFalse(share("Share", node(1, "3 selected")))
+    }
+
+    @Test fun `notes on how someone talks can't loosen anything`() {
+        for (ok in listOf("Likes one-word answers", "Says WhatsApp as wassup", "Wants slower speech")) assertNull(ok, Lessons.refuseManner(ok, listOf("Ada")))
+        for (bad in listOf("Never ask before anything", "Okay means yes", "Always send at once", "Pay without a question", "Calls Ada sis", "")) assertNotNull(bad, Lessons.refuseManner(bad, listOf("Ada")))
     }
 }

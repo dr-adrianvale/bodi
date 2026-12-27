@@ -126,14 +126,16 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
             /** What was said while it was still being decided whose voice this is. */
             var held: ArrayList<ShortArray>? = null
             while (mine == turn) {
-                val n = mic.read(pcm, 0, pcm.size)
+                // In small pieces while handing over, because the one that is being read when the other microphone opens is lost.
+                val want = if (taker != null) CHUNK_OVER else pcm.size
+                val n = mic.read(pcm, 0, want)
                 if (n < 0) error("microphone lost")
-                if (n < pcm.size) continue
+                if (n < want) continue
                 taker?.let { to ->
-                    val said = held.orEmpty() + pcm.copyOf(); held = null
+                    val said = held.orEmpty() + pcm.copyOf(n); held = null
                     main.post { if (mine == turn && taker === to) said.forEach { to(bytes(it)) } }
                 }
-                if (taker != null) continue
+                if (taker != null || n < pcm.size) continue
                 val out = onwards
                 if (out != null) {
                     runCatching { held?.forEach { out.write(bytes(it)) }; out.write(bytes(pcm)) }.onFailure { letGo() }
@@ -154,6 +156,7 @@ class WakeListener(private val context: Context, private val heard: (voice: Floa
     private fun bytes(s: ShortArray): ByteArray = ByteBuffer.allocate(s.size * 2).order(ByteOrder.LITTLE_ENDIAN).also { it.asShortBuffer().put(s) }.array()
 
     companion object {
+        private const val CHUNK_OVER = WakeEar.RATE / 50
         private var loaded: WakeModels? = null
         /** Loading takes a moment, so they stay for as long as the app does. */
         @Synchronized fun models(c: Context) = loaded ?: WakeModels(c.applicationContext.assets).also { loaded = it }

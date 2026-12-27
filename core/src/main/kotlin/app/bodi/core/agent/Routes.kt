@@ -100,7 +100,10 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
         }
         return when (val step = d.step) {
             is Step.Tap -> target()?.let { Step.Tap(it) }
-            is Step.LongPress -> target()?.let { Step.LongPress(it) }
+            is Step.LongPress -> target()?.let { step.copy(target = it) }
+            is Step.DoubleTap -> target()?.let { Step.DoubleTap(it) }
+            // A place in one picture means nothing on another day.
+            is Step.Swipe -> null
             is Step.Type -> {
                 // Typed text the request did not contain was the model's own idea and may not fit next time.
                 if (slots.none { it.equals(step.text.trim(), true) }) null
@@ -113,7 +116,8 @@ class Routes(initial: List<Route> = emptyList(), private val onChange: (List<Rou
 
     private fun fill(step: Step, v: List<String>): Step = when (step) {
         is Step.Tap -> Step.Tap(fill(step.target, v))
-        is Step.LongPress -> Step.LongPress(fill(step.target, v))
+        is Step.LongPress -> step.copy(target = fill(step.target, v))
+        is Step.DoubleTap -> Step.DoubleTap(fill(step.target, v))
         is Step.Type -> step.copy(target = step.target?.let { fill(it, v) }, text = fill(step.text, v))
         else -> step
     }

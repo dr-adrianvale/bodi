@@ -36,13 +36,14 @@ object Speed {
 }
 
 /** Notes when Bodi first does something. Looking at the screen does not count. */
-internal class TimedPhone(private val real: Phone, private val clock: () -> Long) : Phone by real {
+internal class TimedPhone(private val real: Phone, private val clock: () -> Long, /** Something was pressed or submitted. */ private val pressed: () -> Unit = {}) : Phone by real {
     @Volatile var firstMove: Long? = null
 
     private fun note() { if (firstMove == null) firstMove = clock() }
 
-    override suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean { note(); return real.tap(node, on) }
-    override suspend fun longPress(node: UiNode, on: ScreenSnapshot): Boolean { note(); return real.longPress(node, on) }
+    override suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean { note(); return real.tap(node, on).also { if (it) pressed() } }
+    override suspend fun submit(node: UiNode, on: ScreenSnapshot) = real.submit(node, on).also { if (it) pressed() }
+    override suspend fun longPress(node: UiNode, on: ScreenSnapshot): Boolean { note(); return real.longPress(node, on).also { if (it) pressed() } }
     override suspend fun type(node: UiNode, on: ScreenSnapshot, text: String): Boolean { note(); return real.type(node, on, text) }
     override suspend fun scroll(node: UiNode?, on: ScreenSnapshot, direction: Direction): Boolean { note(); return real.scroll(node, on, direction) }
     override suspend fun press(key: SystemKey): Boolean { note(); return real.press(key) }
