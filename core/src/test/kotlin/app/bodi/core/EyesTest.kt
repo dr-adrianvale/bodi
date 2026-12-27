@@ -48,15 +48,6 @@ class EyesTest {
         assertTrue("side edge" in Phones.guide("Google", true)); assertTrue("buttons along the bottom" in Phones.guide("Google", false))
     }
 
-    @Test fun `only a whole order in their own words counts as one`() {
-        val q = "Send “I'm on my way” to Ada Boateng?"
-        for (s in listOf("Tell Ada I'm on my way", "Bodi, send Ada a message saying I'm on my way", "text Ada Boateng that I'm on my way please", "Send I'm on my way to Ada on WhatsApp", "Open WhatsApp and tell Ada I'm on my way.")) assertTrue(s, Assent.ordered(s, q))
-        for (s in listOf("Tell Ada I'm on my way home", "Tell Ada Mensah I'm on my way", "Tell Kofi I'm on my way", "Don't tell Ada I'm on my way", "Tell Ada I'm on my way, no wait", "Ada said I'm on my way", "Tell Ada something nice", "I'm on my way",
-            "Tell Ada that Kofi said I'm on my way", "Tell Ada I'm on my way if it rains")) assertFalse(s, Assent.ordered(s, q))
-        assertFalse("the name is only in the message", Assent.ordered("Tell Kofi Ada is late", "Send “Ada is late” to Ada?"))
-        assertFalse("an emoji they never asked for", Assent.ordered("Tell Ada okay", "Send “okay 😂” to Ada?")); assertFalse(Assent.ordered("Tell Ada okay", "Call Ada?"))
-    }
-
     @Test fun `goodbyes and additions are told from other things`() {
         for (s in listOf("Bye", "Okay, bye for now", "Thanks Bodi, bye bye", "Alright, talk to you later", "See you tomorrow", "Goodbye Bodi", "That's all, bye")) assertTrue(s, Assent.isBye(s))
         for (s in listOf("Tell Ada bye", "Say bye to Kofi", "By the way", "Text him see you tomorrow", "Later", "Buy it", "Thank you", "See you at six")) assertFalse(s, Assent.isBye(s))

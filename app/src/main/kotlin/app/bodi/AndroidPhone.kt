@@ -29,6 +29,7 @@ import app.bodi.core.action.Settling
 import app.bodi.core.action.SystemKey
 import app.bodi.core.action.Touch
 import app.bodi.core.live.Glimpse
+import app.bodi.core.play.Pixels
 import app.bodi.core.screen.Again
 import app.bodi.core.screen.Board
 import app.bodi.core.screen.Bounds
@@ -50,6 +51,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Hands and eyes, through Android's accessibility service. */
 class AndroidPhone(
     private val service: AccessibilityService,
+    /** Keeps Bodi's own windows off this part of the screen from now on. */
+    private val clearOf: (Rect) -> Unit = {},
     /** Moves Bodi's own windows out of the way while [block] touches or photographs the screen. */
     private val outOfTheWay: suspend (photo: Boolean, block: suspend () -> Unit) -> Unit,
 ) : Phone {
@@ -212,6 +215,9 @@ class AndroidPhone(
 
     override fun isApp(name: String) = apps?.isCertain(name) == true
 
+    override fun finds(name: String) = apps?.find(name) != null
+    override fun near(name: String) = apps?.near(name).orEmpty()
+
     override suspend fun openApp(name: String): Boolean {
         val intent = (apps ?: learnApps()).find(name)?.let(service.packageManager::getLaunchIntentForPackage) ?: return false
         return start(intent)
@@ -293,6 +299,22 @@ class AndroidPhone(
             other >= CELLS * CELLS / 400
         }
     }
+
+    /** About five hundred across, which is plenty to tell squares and pieces apart, and quick to go through. */
+    override suspend fun pixels(clear: Boolean): Pixels? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val full = (if (clear) shoot() else photograph { delay(350); photograph { delay(800); photograph { null } } }) ?: return null
+        val own = if (clear) emptyList() else service.windows.filter { it.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }.map(::area).filter { it.width * it.height.toLong() < full.width * full.height.toLong() * 6 / 10 }
+        return withContext(Dispatchers.Default) {
+            val by = (full.width / ACROSS).coerceAtLeast(1)
+            val small = if (by == 1) full else Bitmap.createScaledBitmap(full, full.width / by, full.height / by, true)
+            val px = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
+            for (i in px.indices) px[i] = px[i] and 0xFFFFFF
+            Pixels(small.width, small.height, px, own.map { Bounds(it.left / by, it.top / by, it.right / by, it.bottom / by) })
+        }
+    }
+
+    override fun makeRoom(area: Bounds) { service.mainExecutor.execute { clearOf(Rect(area.left, area.top, area.right, area.bottom)) } }
 
     private suspend fun shoot(): Bitmap? {
         if (Build.VERSION.SDK_INT < 30) return null
@@ -401,6 +423,7 @@ class AndroidPhone(
         private const val KEPT = 10
         /** The longest side, in pixels. Small print is still readable at the second, which has numbers on it too. */
         private const val PLAIN = 1100
+        private const val ACROSS = 500
         private const val MARKED = 1440
         private const val WATCHED = 960
         private const val SPARING_MS = 2_500L

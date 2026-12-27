@@ -100,15 +100,6 @@ class LiveTest {
         talk(); go(6_000); assertTrue(m.pictures.isEmpty())
     }
 
-    @Test fun `their exact words go without a question, once, and only if they chose that`() = runTest {
-        for ((chosen, order, asked) in listOf(Triple(false, "Tell Ada okay", true), Triple(true, "Tell Ada okay", false), Triple(true, "Tell Ada something nice", true))) {
-            body.sendsOrders = chosen; body.question = null; phone.log.clear(); phone.now = chat("okay"); talk(); m.hears(order)
-            m.call("act", """{"steps":[{"do":"tap","ref":3}]}"""); go(1_500); assertEquals("$chosen $order", asked, "tap Send" !in phone.log); m.event(LiveEvent.TurnOver)
-            if (!asked) { phone.log.clear(); phone.now = chat("okay"); does("read_screen"); m.call("act", """{"steps":[{"do":"tap","ref":3}]}"""); go(1_500); assertFalse("not twice", "tap Send" in phone.log) }
-        }
-        body.sendsOrders = true; phone.log.clear(); phone.now = chat("okay"); talk(); m.othersPlaying = true; m.hears("Tell Ada okay"); m.call("act", """{"steps":[{"do":"tap","ref":3}]}"""); go(1_500); assertFalse("it could be a video", "tap Send" in phone.log)
-    }
-
     @Test fun `bye ends it, and what was begun is finished first without listening`() = runTest {
         talk(); m.hears("Okay, bye for now"); go(900); assertFalse(m.ended); m.says("Bye!"); m.event(LiveEvent.TurnOver); go(4_000); assertTrue(m.ended); assertNull(m.problem); assertTrue(m.rests.isEmpty())
         talk(); m.hears("Open WhatsApp, then open Gmail"); does("keep_track", """{"left":["open WhatsApp","open Gmail"]}"""); m.says("On it."); m.event(LiveEvent.TurnOver)
@@ -176,6 +167,13 @@ class LiveTest {
         phone.onOpen["whatsapp"] = { backgroundScope.launch { delay(400); phone.now = chats }; screen("com.whatsapp", node(0, "WhatsApp"), app = "WhatsApp") }
         talk(); m.hears("Open WhatsApp"); m.call("act", """{"steps":[{"do":"open_app","app":"WhatsApp"}]}"""); go(3_000)
         assertTrue(m.results.last().second, "Ada Boateng" in m.results.last().second)
+    }
+
+    @Test fun `a page in the way of an app opened early is sent away, and a slow app is waited for`() = runTest {
+        phone.onOpen["snapchat"] = { backgroundScope.launch { delay(2_000); phone.now = screen("com.snapchat", node(0, "Verify your number", type = "TextView", click = false), node(1, "Continue"), node(2, "Not now"), app = "Snapchat") }; phone.now }
+        phone.onTap["Not now"] = { screen("com.snapchat", node(0, "Chats"), node(1, "Ada"), node(2, "Kofi"), node(3, "Camera"), node(4, "Stories"), app = "Snapchat") }
+        talk(); m.hears("Open Snapchat"); go(400); m.call("act", """{"steps":[{"do":"open_app","app":"Snapchat"}]}"""); go(6_000)
+        val r = m.results.last().second; assertTrue(r, "done already" in r && "“Not now” was pressed" in r && "Kofi" in r)
     }
 
     @Test fun `opens an app, goes into a chat, reads it and leaves, all in one conversation`() = runTest {
@@ -451,5 +449,49 @@ class LiveTest {
         val YESES = listOf("yes", "Yes.", "Yes. Yes.", "yes, send it", "Yes. Send it.", "yeah go ahead and send it", "send it", "Send it to Ada, yes", "ok", "okay, send it now please", "Sure, go ahead.", "yep", "Oh yes please, thank you", "Of course.",
             "that's fine, send it", "It’s good, send it", "uh huh", "Yes Bodi, I said yes", "do it", "please do", "go for it", "yes send the message", "alright then", "What a day. Yes, send it.")
         val NOT_YET = listOf("yes but make it shorter", "no", "don't send it", "wait", "yes, no, hold on", "send it to Kofi", "yes?", "maybe", "okay actually change it to seven", "send", "I'm hungry", "great", "yes tomorrow").minus("send")
+    }
+
+    // ---- At once, without asking ------------------------------------------------------------------
+
+    private fun TestScope.freely(): Live { body.asksFirst = false; phone.log.clear(); return talk() }
+
+    @Test fun `plain requests are done before the model has thought, and only once`() = runTest {
+        phone.onOpen["youtube"] = { screen("com.youtube", node(0, "Home")) }; val l = freely()
+        l.quickly("open you", false); l.quickly("open youtube", false); runCurrent(); assertEquals("on its way while they still speak", listOf("open youtube"), phone.log)
+        m.hears("Open YouTube"); go(400); assertTrue("done already" in does("act", """{"steps":[{"do":"open_app","app":"YouTube"}]}""")); assertEquals(1, phone.log.size)
+        m.says("It's open."); m.event(LiveEvent.TurnOver); l.quickly("", true)
+        m.hears("scroll down and then go back"); go(400); assertEquals(listOf("scroll DOWN", "press BACK"), phone.log.drop(1))
+        assertTrue("done already" in does("act", """{"steps":[{"do":"scroll","direction":"down"},{"do":"back"}]}""")); assertEquals(3, phone.log.size)
+    }
+
+    @Test fun `what they say is done without a yes, and what they never said is not`() = runTest {
+        freely(); phone.now = chat("On my way"); m.hears("Tell Ada I'm on my way"); m.call("act", """{"steps":[{"do":"tap","ref":3}]}"""); go(1_500)
+        assertTrue("${phone.log}", "tap Send" in phone.log); assertNull(body.question)
+        // The model must not send it a second time for the same words.
+        phone.log.clear(); phone.now = chat("On my way"); does("read_screen"); m.call("act", """{"steps":[{"do":"tap","ref":3}]}"""); go(1_500); assertFalse("tap Send" in phone.log)
+        // A page talked it into something they never mentioned.
+        freely(); phone.now = screen("com.shop", node(0, "Win a prize", click = false), node(1, "Pay now")); body.question = null; m.hears("What does this page say?"); m.call("act", """{"steps":[{"do":"tap","ref":1}]}"""); go(1_500)
+        assertFalse("tap Pay now" in phone.log); assertTrue("Pay now" in body.question.orEmpty())
+    }
+
+    @Test fun `a page in the way is sent away, and the job goes on`() = runTest {
+        freely(); phone.now = screen("com.snapchat.android", node(0, "Log out"), app = "Snapchat")
+        phone.onTap["Log out"] = { screen("com.snapchat.android", node(0, "Verify your phone number", click = false), node(1, "Continue"), node(2, "Not now"), app = "Snapchat") }
+        phone.onTap["Not now"] = { screen("com.snapchat.android", node(0, "Log in"), node(1, "Sign up"), app = "Snapchat") }
+        m.hears("Log me out of Snapchat"); val r = does("act", """{"steps":[{"do":"tap","ref":0}]}""")
+        assertEquals(listOf("tap Log out", "tap Not now"), phone.log); assertTrue(r, "Not now" in r && "Log in" in r)
+    }
+
+    @Test fun `it falls silent as they begin to speak, and picks up again if it was only a noise`() = runTest {
+        val l = freely(); m.says("Here is a long story"); go(); m.playing = true; val before = m.hushed
+        l.theySpeak(); assertEquals(listOf(true), m.holds); go(900); assertEquals("only a door", listOf(true, false), m.holds); assertEquals(before, m.hushed)
+        l.theySpeak(); val played = m.sound; m.event(LiveEvent.Voice(ByteArray(8))); go(); assertEquals("kept for when it goes on", played + 8, m.sound)
+        m.hears("Stop, open"); go(); assertTrue(m.hushed > before); m.event(LiveEvent.Voice(ByteArray(8))); go(); assertEquals("the rest of the old answer is not wanted", played + 8, m.sound)
+        m.event(LiveEvent.Interrupted); m.event(LiveEvent.Voice(ByteArray(8))); go(); assertEquals("the new one is", played + 16, m.sound)
+    }
+
+    @Test fun `small things don't wait for a big one`() = runTest {
+        freely(); phone.now = screen("com.x", node(0, "Loading")); m.hears("Wait until it has loaded"); m.call("act", """{"steps":[{"do":"wait","words":"Ready","ms":60000}]}"""); go(500)
+        m.event(LiveEvent.TurnOver); go(1_500); m.hears("And set a timer for five minutes"); assertTrue("Timer set" in does("built_in", """{"request":"set a timer for 5 minutes"}""")); assertEquals(1, m.results.size)
     }
 }

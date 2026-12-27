@@ -13,16 +13,19 @@ class EchoGuard(/** How much of what is played the microphone hears. */ private 
     private var loud = 0
     private var open = 0
     private val held = ArrayDeque<ShortArray>()
+    /** The last piece was clearly more than Bodi's own voice coming back. */
+    var louder = false; private set
 
     /** Give it each piece of sound, 40 ms long, with how loud Bodi's own voice was just then, from 0 to 1. */
     fun pass(mic: ShortArray, own: Float): List<ShortArray> {
         if (own < QUIET) {
             // They may have begun just before Bodi fell silent.
-            val start = held.takeLast(loud); held.clear(); loud = 0; open = 0
+            val start = held.takeLast(loud); held.clear(); loud = 0; open = 0; louder = false
             return if (start.isEmpty()) listOf(mic) else start + listOf(mic)
         }
         val level = loudness(mic)
         val over = level > maxOf(own * share * CLEARLY, SOFTEST)
+        louder = over
         // Speech is uneven, so it goes by the loudest echo and not the usual one: up quickly, down slowly.
         // And slowly from what may be the user, or it could never get over a bad first guess.
         val now = level / own

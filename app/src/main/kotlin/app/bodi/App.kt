@@ -56,8 +56,10 @@ class Settings(context: Context) {
     var heyBodi by flag("heyBodi")
     var heyWhenScreenOff by flag("heyWhenScreenOff")
     var voiceOnly by flag("voiceOnly")
-    /** Sends what was said word for word without a second question. */
-    var sendsOrders by flag("sendsOrders")
+    /** Checks before anything is sent, called, bought or deleted, even if they asked for it. */
+    var asksFirst by flag("asksFirst")
+    /** Where they left the glass bar, in thousandths of the screen from the middle and from the bottom, or nothing. */
+    var barPlace by text("barPlace")
     /** The owner's voice is enough on a locked phone, for what needs no screen, and their earbuds' microphone is used. */
     var handsFree by flag("handsFree")
     /** New messages are read out as they come, but only into earbuds or headphones. */

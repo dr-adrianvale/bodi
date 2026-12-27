@@ -80,7 +80,9 @@ class PhoneTest {
         waitFor("Settings") { front().contains("settings") }; shell("input keyevent KEYCODE_HOME"); SystemClock.sleep(1500)
         test.runOnMainSync { service.onPartial("open settings") }; waitFor("Settings, before the sentence ends") { front().contains("settings") }
         ask("set a timer for 20 minutes"); waitFor("the timer") { "Timer set for 20 minutes" in card() }
-        ask("open snapchat"); waitFor("the offer") { "can't find snapchat" in card() }; photo("missing"); press("No")
+        // Nothing is asked: the shop, or whatever this phone opens such a page with, comes up by itself.
+        ask("open snapchat"); waitFor("something done about it") { front().let { "vending" in it || "chrome" in it || "browser" in it || "webview" in it } || "Play Store" in card() }; photo("missing")
+        assertTrue(card(), "Shall I" !in card())
     }
 
     @Test fun whatItRemembersCanBeSeenChangedAndForgotten() {
@@ -131,7 +133,7 @@ class PhoneTest {
         } finally { waitFor("it to finish", 30_000) { quiet() }; ask("turn off voice only"); waitFor("the end of it") { "say less" in card() } }
     }
 
-    @Test fun answersAMessageAfterAYes() {
+    @Test fun answersAMessageAfterAYes() = askingFirst {
         shell("cmd notification allow_listener app.bodi/app.bodi.NotesService")
         try {
             waitFor("the message", 30_000) { if ("Are you home" !in card()) { ask("read my messages"); SystemClock.sleep(1500) }; "Are you home" in card() }; photo("message")
@@ -262,7 +264,10 @@ class PhoneTest {
         Log.i(TAG, "reminder late by $late ms"); assertTrue("late by $late ms", late < 10_000)
     }
 
-    @Test fun writesATextButSendsNothingWithoutAYes() {
+    /** For those who want to be asked. */
+    private fun askingFirst(block: () -> Unit) { App.of(context).settings.asksFirst = true; try { block() } finally { App.of(context).settings.asksFirst = false } }
+
+    @Test fun writesATextButSendsNothingWithoutAYes() = askingFirst {
         knowsZainab()
         ask("text Zainab saying running late")
         Log.i(TAG, "draft after " + timed { waitFor("the draft", 30_000) { "running late" in appText() } } + " ms, card: ${card()}")
@@ -288,15 +293,12 @@ class PhoneTest {
 
             m.on(LiveEvent.Heard("Now text Zainab saying running late"))
             val question = m.does("message", """{"to":"Zainab","text":"running late"}""")
-            assertTrue(question, "Send “running late” to Zainab?" in question)
-            m.on(LiveEvent.Voice(tone(1500))); m.on(LiveEvent.Said("Send “running late” to Zainab?"))
+            assertTrue(question, "?" !in question && "ent" in question)
+            waitFor("the text to be sent") { "running late" in shell("content query --uri content://sms --projection body:type") .lines().filter { "type=1" !in it && "type=3" !in it }.joinToString() }
+            m.on(LiveEvent.Voice(tone(1500))); m.on(LiveEvent.Said("Sent"))
             SystemClock.sleep(400); val before = m.sound; SystemClock.sleep(500)
             assertTrue("it listens while it talks: $before, ${m.sound}", m.sound > before); photo("live")
-            m.on(LiveEvent.TurnOver); SystemClock.sleep(1500)
-            assertTrue("nothing goes without a yes", "running late" !in shell("content query --uri content://sms/sent --projection body"))
-            m.on(LiveEvent.Heard("Yes"))
-            val end = m.does("answered", """{"answer":"yes"}"""); Log.i(TAG, "after the yes: $end")
-            waitFor("the text to be sent") { "running late" in shell("content query --uri content://sms --projection body:type") .lines().filter { "type=1" !in it && "type=3" !in it }.joinToString() }
+            m.on(LiveEvent.TurnOver)
             m.does("goodbye"); waitFor("the end of the conversation") { quiet() }
             Log.i(TAG, "diary: " + Diary.read().joinToString(" | "))
             assertTrue("the diary keeps no words", Diary.read().none { "running late" in it })
@@ -439,7 +441,7 @@ class PhoneTest {
         if (p != null) File(context.getExternalFilesDir(null), "$name.jpg").writeBytes(android.util.Base64.decode(p.jpegBase64, android.util.Base64.DEFAULT))
     }
 
-    /** Bodi may not call by itself here, so the phone's own app has to be used, and only after a yes. */
+    /** Bodi may not call by itself here, so the phone's own app has to be used. Asking for it is enough. */
     @Test fun callsThroughThePhonesOwnApp() {
         knowsZainab(); val m = Model(); val service = BodiService.running!!
         App.of(context).settings.lineStandIn = m
@@ -447,12 +449,9 @@ class PhoneTest {
             assertTrue("this tests having no permission", "android.permission.CALL_PHONE: granted=true" !in shell("dumpsys package app.bodi"))
             test.runOnMainSync { service.orbTapped() }; waitFor("sound from the microphone") { m.sound > 0 }
             m.on(LiveEvent.Heard("Call Zainab"))
-            val question = m.does("built_in", """{"request":"call Zainab"}"""); assertTrue(question, "Call Zainab?" in question)
-            assertTrue("nothing is dialled without a yes", "dialer" !in front())
-            m.on(LiveEvent.Voice(tone(300))); m.on(LiveEvent.Said("Call Zainab?")); m.on(LiveEvent.TurnOver); SystemClock.sleep(1000); m.on(LiveEvent.Heard("Yes"))
             // Bodi leaves the line as soon as a call begins, sometimes before it has said so.
             val audio = service.getSystemService(android.media.AudioManager::class.java); var end: String? = null
-            m.asks("answered", """{"answer":"yes"}"""); waitFor("the call or a reply", 30_000) { end = m.reply() ?: if (audio.mode == android.media.AudioManager.MODE_IN_CALL) "Calling Zainab" else null; end != null }
+            m.asks("built_in", """{"request":"call Zainab"}"""); waitFor("the call or a reply", 30_000) { end = m.reply() ?: if (audio.mode == android.media.AudioManager.MODE_IN_CALL) "Calling Zainab" else null; end != null }
             Log.i(TAG, "calling: $end"); photo("calling")
             assertTrue(end, "Calling Zainab" in end!! || "number is ready" in end!!)
         } finally { shell("input keyevent KEYCODE_ENDCALL"); SystemClock.sleep(3000); shell("input keyevent KEYCODE_WAKEUP"); App.of(context).settings.lineStandIn = null; test.runOnMainSync { service.lendMicrophone(true); service.lendMicrophone(false) }; shell("input keyevent KEYCODE_HOME") }
@@ -541,6 +540,78 @@ class PhoneTest {
         SystemClock.sleep(2500); assertEquals("it stays away while Bodi talks", 1, overlays().size)
         ask("remind me to stretch in 3 hours"); waitFor("a new answer") { "I'll remind you" in card() }
         waitFor("the card to leave by itself", 40_000) { overlays().size == 1 }
+    }
+
+    /** Drawn by a plain view, because no chess app is on an emulator. Seeing the board and moving the pieces are the real thing. */
+    @Test fun playsChessOnABoardItSees() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        val service = BodiService.running!!; val size = context.displaySize(); val windows = service.getSystemService(android.view.WindowManager::class.java)
+        val side = (size.x - 24) / 8; val left = (size.x - side * 8) / 2; val top = size.y / 4
+        lateinit var view: android.view.View; var game = app.bodi.core.play.Chess.start(); var picked = -1; val made = java.util.Collections.synchronizedList(ArrayList<String>())
+        test.runOnMainSync {
+            view = object : android.view.View(service) {
+                private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textAlign = android.graphics.Paint.Align.CENTER; textSize = side * .8f }
+                override fun onDraw(c: android.graphics.Canvas) {
+                    c.drawColor(0xFF302E2B.toInt())
+                    for (i in 0..63) {
+                        val x = left + i % 8 * side.toFloat(); val y = top + i / 8 * side.toFloat(); val piece = game.piece((7 - i / 8) * 8 + i % 8)
+                        paint.color = if ((i / 8 + i % 8) % 2 == 0) 0xFFEBECD0.toInt() else 0xFF739552.toInt(); c.drawRect(x, y, x + side, y + side, paint)
+                        if (piece == '.') continue
+                        // A pawn's sign can turn into a coloured picture, so the outline is drawn as well as filled.
+                        paint.color = if (piece.isUpperCase()) 0xFFF8F8F8.toInt() else 0xFF262421.toInt()
+                        c.drawText("♚♛♜♝♞♟"["kqrbnp".indexOf(piece.lowercaseChar())] + "\uFE0E", x + side / 2f, y + side * .78f, paint)
+                    }
+                }
+                override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+                    if (e.actionMasked != android.view.MotionEvent.ACTION_UP) return true
+                    val c = ((e.x - left) / side).toInt(); val r = ((e.y - top) / side).toInt(); if (c !in 0..7 || r !in 0..7) return true
+                    val at = (7 - r) * 8 + c; val m = game.moves().firstOrNull { it.from == picked && it.to == at }
+                    if (m == null) picked = at else {
+                        picked = -1; made += m.toString(); game = game.after(m); invalidate()
+                        // The other side answers a moment later, as an app would.
+                        if (!game.white) postDelayed({ game = game.after(game.best(50)!!); invalidate() }, 900)
+                    }
+                    return true
+                }
+            }
+            windows.addView(view, android.view.WindowManager.LayoutParams(-1, -1, android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, android.graphics.PixelFormat.OPAQUE))
+        }
+        try {
+            SystemClock.sleep(1200)
+            inConversation { m ->
+                m.on(LiveEvent.Heard("Make the first move, pawn to e4, and keep playing"))
+                val start = SystemClock.uptimeMillis(); Log.i(TAG, "chess: " + m.does("chess", """{"move":"e4","keep_playing":true}"""))
+                waitFor("the first move. Made $made", 30_000) { made.isNotEmpty() }; Log.i(TAG, "first chess move after ${SystemClock.uptimeMillis() - start} ms"); assertEquals("e2e4", made[0])
+                waitFor("three moves in all", 60_000) { made.size >= 3 }; SystemClock.sleep(600); val board = android.graphics.Rect(left, top + 200, left + side * 8, top + side * 8); assertTrue("Bodi is off the board: ${overlays().map { it.first }}", overlays().filter { it.first.width() < size.x * 9 / 10 || it.first.height() < size.y / 2 }.none { android.graphics.Rect.intersects(it.first, board) }); photo("chess"); Log.i(TAG, "chess moves: $made")
+                m.does("chess", """{"stop":true}""")
+            }
+        } finally { test.runOnMainSync { windows.removeView(view) } }
+    }
+
+    @Test fun theBarIsCarriedWhereItIsHeldAndStaysThere() {
+        try {
+            ask("help"); waitFor("the card") { "read the screen" in card() }; SystemClock.sleep(700)
+            fun bar() = overlays().map { it.first }.maxBy { it.width() }
+            val was = bar(); val up = context.displaySize().y / 4
+            shell("input touchscreen draganddrop ${was.centerX()} ${was.top + 40} ${was.centerX()} ${was.top + 40 - up} 900"); SystemClock.sleep(900)
+            val now = bar(); photo("carried"); assertTrue("from $was to $now", was.top - now.top > up / 2)
+            press("Hide this card"); waitFor("the card to hide") { overlays().size == 1 }
+            ask("what time is it"); waitFor("the answer") { "It's" in card() }; SystemClock.sleep(700)
+            assertTrue("it comes back at ${bar()} after $now", kotlin.math.abs(bar().bottom - now.bottom) < 60)
+        } finally { App.of(context).settings.barPlace = "" }
+    }
+
+    @Test fun withNothingToSayTheBarIsASmallPill() = inConversation { m ->
+        m.on(LiveEvent.Heard("Hello")); fun bar() = overlays().map { it.first }.maxBy { it.width() }
+        waitFor("the pill", 20_000) { overlays().size == 2 && bar().width() < context.displaySize().x * 3 / 4 }; SystemClock.sleep(400); photo("pill")
+        m.on(LiveEvent.Said("Here is something to read.")); waitFor("the words") { "something to read" in card() && bar().width() > context.displaySize().x * 3 / 4 }
+    }
+
+    /** The phone hears "open settings" before the model far away has said anything. */
+    @Test fun plainWordsAreDoneWithoutTheModel() = inConversation { m ->
+        val ms = timed { m.on(LiveEvent.Heard("Open settings")); waitFor("Settings") { front().contains("settings") } }; Log.i(TAG, "said to opened, in a conversation: $ms ms")
+        val told = m.does("act", """{"steps":[{"do":"open_app","app":"Settings"}]}"""); assertTrue(told, "already" in told.lowercase() || "done" in told.lowercase())
     }
 
     @Test fun tellsWhatWasMissed() {

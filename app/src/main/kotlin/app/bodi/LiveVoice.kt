@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import app.bodi.core.live.Barge
 import app.bodi.core.live.Crowd
 import app.bodi.core.live.EchoGuard
 import app.bodi.core.live.Flow
@@ -36,6 +37,8 @@ class LiveVoice(
     /** Numbers describing the owner's voice, if it is known, and how to get them for any other. */
     owner: FloatArray? = null,
     private val whose: (FloatArray) -> FloatArray? = { null },
+    /** They have begun to speak while Bodi was speaking. On the main thread. */
+    private val interrupted: () -> Unit = {},
     /** The microphone in their earbuds, if it is to be used. */
     private val buds: Earbuds? = null,
 ) {
@@ -117,6 +120,10 @@ class LiveVoice(
         }
     }
 
+    private val barge = Barge()
+    /** Sounds have been mistaken for the owner here, so the voice stays as it is. */
+    @Volatile var steady = false
+
     /** The first sound has come. */
     private var told = false
 
@@ -159,6 +166,12 @@ class LiveVoice(
                     // A call is between them and whoever they called.
                     if (call) all.map { ShortArray(it.size) } else if (through) all else all.flatMap { crowd.pass(it, music) }
                 }
+                // Bodi gets quieter at the first sign of a voice, and stops when it is one.
+                if (speaker.playing && !call && !through && !steady) when (barge.hear((if (ears) level > NEAR else guard.louder) && (!music || crowd.letsIn))) {
+                    Barge.Sign.NOTHING -> speaker.duck(false)
+                    Barge.Sign.MAYBE -> speaker.duck(true)
+                    Barge.Sign.SURELY -> { speaker.duck(true); main.post { if (on && !lent) interrupted() } }
+                } else { barge.hear(false); speaker.duck(false) }
                 main.post { if (on && !lent) send.forEach { heard(bytes(it)) } }
             }
             return true
@@ -209,7 +222,7 @@ class LiveVoice(
         }
 
         /** Starts again with a new one, as after a headset was pulled out and the old one died with it. */
-        private fun renew() = synchronized(lock) { runCatching { track?.release() }; buds = inBuds(); track = build(); turn++; written = 0; words = 0; levels.clear() }
+        private fun renew() = synchronized(lock) { runCatching { track?.release() }; buds = inBuds(); track = build(); low = false; turn++; written = 0; words = 0; levels.clear() }
 
         private fun write(s: ShortArray, speech: Boolean) {
             var i = 0; var stuck = 0
@@ -245,6 +258,9 @@ class LiveVoice(
         fun hold(on: Boolean) = synchronized(lock) { held = on; runCatching { if (on) track?.pause() else track?.play() }; Unit }
         private var held = false
 
+        private var low = false
+        fun duck(on: Boolean) { if (low == on) return; low = on; synchronized(lock) { runCatching { track?.setVolume(if (on) LOW else 1f) } } }
+
         fun hush() {
             flow.clear(); held = false
             synchronized(lock) { if (!on) return; turn++; written = 0; words = 0; levels.clear(); runCatching { track?.run { pause(); flush(); play() } } }
@@ -266,6 +282,9 @@ class LiveVoice(
         /** 40 ms, which is short enough to feel instant. */
         private const val PIECE = 640
         private const val SLICE = 480
+        private const val LOW = .22f
+        /** Speech this near the earbuds is the wearer's. */
+        private const val NEAR = .035f
         private const val SILENT = 30
         /** In pieces: five times a second. */
         private const val LOOKS = 5

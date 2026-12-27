@@ -220,7 +220,7 @@ class StepRunner(
      * An app starting cold first leaves the old screen up, then shows an empty one. Sending either to the
      * model wastes a whole trip, so this waits a moment for something to read.
      */
-    private suspend fun opened(name: String, before: ScreenSnapshot): ScreenSnapshot {
+    suspend fun opened(name: String, before: ScreenSnapshot): ScreenSnapshot {
         var s = phone.settle(before)
         val wasOpen = before.appName.contains(name, true)
         var waited = 0L
@@ -278,7 +278,7 @@ class StepRunner(
             }
             Touch(x, y, toX.coerceIn(1, on.width - 2), toY.coerceIn(1, on.height - 2), if (step.hold) Touch.DRAG else Touch.SWIPE, holdMs = if (step.hold) Touch.HOLD else 0)
         }
-        is Step.Type -> phone.type(node!!, on, step.text) && (!step.submit || submit(node, on, step.text))
+        is Step.Type -> (if (step.add && node!!.text.isNotBlank()) node.text.trimEnd() + (if (step.text.startsWith("\n")) "" else " ") + step.text else step.text).let { all -> phone.type(node!!, on, all) && (!step.submit || submit(node, on, all)) }
         is Step.Scroll -> phone.scroll(node, on, step.direction)
         is Step.Press -> phone.press(step.key)
         is Step.OpenApp -> phone.openApp(step.name)
@@ -309,7 +309,7 @@ class StepRunner(
     }
 
     private fun name(step: Step) = when (step) {
-        is Step.OpenApp -> "opening ${step.name} (is it installed?)"
+        is Step.OpenApp -> "opening ${step.name}: no app here is called that${phone.near(step.name).let { if (it.isEmpty()) "" else ". The nearest are ${it.joinToString(", ")}" }}. If none is it, search the Play Store, so opening"
         else -> step::class.simpleName!!.lowercase()
     }
 

@@ -47,6 +47,7 @@ object Tools {
               "app":{"type":"string","description":"For open_app: the app's name"},
               "url":{"type":"string","description":"For open_url"},
               "ms":{"type":"integer","description":"For wait: how long, or with words the longest to wait. For wait_change, which waits until the picture looks different, such as the other player's move: the longest to wait. For long_press: how long to hold, if longer than usual"},
+              "add":{"type":"boolean","description":"For type: put it after what the field already holds"},
               "gone":{"type":"boolean","description":"For wait with words: wait until they are gone instead"}}}}}}""",
         ),
     )
@@ -84,14 +85,20 @@ object Tools {
     const val FINGERS = "Using your eyes and fingers. When something is not in the text, it may still be on the screen: look, then press it by its number or by x and y. Never tell them you can't see or press something until you have looked. " +
         "If a press changed nothing or landed wrong, look again and try another way: hold it, press the words or picture itself, go back, or scroll. " +
         "To react to a message, long_press it, then press the emoji in the popup that opens, or its plus for more. If the message is only selected and no emoji is shown, look. " +
-        "For a sticker, GIF or emoji, open the chat, press the smiley or sticker button by the message box, choose the stickers tab, look, and press the one that fits; if there are many, search or scroll. Pressing a sticker sends it, so they are asked first. " +
+        "For a sticker, GIF or emoji, open the chat, press the smiley or sticker button by the message box, choose the stickers tab, look, and press the one that fits; if there are many, search or scroll. Pressing a sticker sends it. " +
         "Some apps, such as Snapchat, are mostly pictures: look after each move. Chats there are to the left of the camera, so swipe right to reach them."
 
-    const val GAMES = "Games. You can play them, with the user or for them. Look first. For chess, draughts, noughts and crosses or any game on squares, give look the board's edges once, check the drawn lines fit, then use square names: tap one and then the other in one act call, or drag. " +
-        "Think before each move, and use look with a question when it is hard to see. After your move, if it is the other side's turn, use wait_change, then go on by yourself until the game ends or they stop you. Tell them each move in a few words. " +
+    const val GAMES = "Games. You can play them, with the user or for them. For chess use the chess tool: it sees the board, knows the rules and moves the pieces, so never press chess squares yourself. " +
+        "For draughts, noughts and crosses or any other game on squares, look first, give look the board's edges once, check the drawn lines fit, then use square names: tap one and then the other in one act call, or drag. " +
+        "If you don't know a game's rules, call web for them before the first move. Use look with a question when it is hard to see. After your move, if it is the other side's turn, use wait_change, then go on by yourself until the game ends or they stop you. Tell them each move in a few words. " +
         "Card, word, tile and puzzle games work the same way with x and y. In a game that needs split-second reactions you are too slow, so say so and offer what you can do. Never spend money or watch adverts for rewards unless they ask. If they are playing a real person online, say once that the game may not allow help."
 
-    val ALL = listOf(ACT, LOOK, Web.TOOL, READ, KEEP, ASK, REMIND, REMEMBER)
+    val CHESS = ToolSpec(
+        "chess", "Play chess on the board that is on the screen, in any app. It finds the pieces, only makes legal moves, picks a strong one if you give none, moves the piece and checks that it moved. Open the game first. Returns at once; the moves are told to you as they are made.",
+        schema("""{"type":"object","additionalProperties":false,"properties":{"move":{"type":"string","description":"The move they want, as they said it, such as knight f3 or e4. Leave out to choose the best"},"keep_playing":{"type":"boolean","description":"Go on answering the other side until the game ends or they say stop"},"stop":{"type":"boolean"}}}"""),
+    )
+
+    val ALL = listOf(ACT, LOOK, CHESS, Web.TOOL, READ, KEEP, ASK, REMIND, REMEMBER)
 
     class BadInput(message: String) : Exception(message)
 
@@ -136,7 +143,7 @@ object Tools {
                 val to = square("to_square") ?: place("to_x")?.let { x -> Target.Spot(x, place("to_y") ?: need("to_y as well as to_x"), o.str("what").orEmpty()) }
                 Step.Swipe(target() ?: need("ref, words, or x and y to start from"), to, if (to == null) direction() ?: need("to_x and to_y, or a direction") else null, hold = kind == "drag")
             }
-            "type" -> Step.Type(target(), o.str("text") ?: need("text"), (o["submit"] as? JsonPrimitive)?.booleanOrNull ?: false)
+            "type" -> Step.Type(target(), o.str("text") ?: need("text"), (o["submit"] as? JsonPrimitive)?.booleanOrNull ?: false, add = (o["add"] as? JsonPrimitive)?.booleanOrNull ?: false)
             "scroll" -> Step.Scroll(direction() ?: need("direction"), target().takeIf { it !is Target.Spot })
             "back" -> Step.Press(SystemKey.BACK)
             "home" -> Step.Press(SystemKey.HOME)

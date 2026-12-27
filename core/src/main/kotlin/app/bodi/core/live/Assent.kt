@@ -50,27 +50,6 @@ object Assent {
         return false
     }
 
-    /**
-     * Whether they themselves [said] exactly this: whom to send to and every word of it. "Tell Ada I'm on my way" is an order
-     * to send Ada "I'm on my way", if they have chosen not to be asked about those.
-     */
-    fun ordered(said: String, question: String): Boolean {
-        val (draft, who) = (SEND.matchEntire(question) ?: return false).destructured
-        val text = words(draft).ifEmpty { return false }
-        // An emoji nobody asked for would be more than their words.
-        if (text.size > 60 || draft.any { Character.getType(it).toByte() in PICTURES }) return false
-        val spoken = WORD.findAll(said).toList()
-        val all = spoken.map { plain(it.value) }
-        val at = all.windowed(text.size).lastIndexOf(text)
-        if (at < 1) return false
-        val before = all.take(at); val after = all.drop(at + text.size)
-        // The rest of what they said has to be only the order: "Tell Ada hello Kofi" does not end where the message does.
-        if (before.none { it in SENDING } || (before.last() !in LEADS && before.last() !in words(who)) || after.any { it !in TRAILS && it !in words(who) }) return false
-        if ((before + after).any { it in AGAINST } || AGAINST_PAIRS.any { has(before + after, it) }) return false
-        // A name inside the message is not whom it is for.
-        return named(said.substring(0, spoken[at].range.first), who) || named(said.substring(spoken[at + text.size - 1].range.last + 1), who)
-    }
-
     /** "Ada" is enough for "Ada Boateng", but "Ada Mensah" is somebody else. */
     private fun named(aloud: String, who: String): Boolean {
         val name = words(who).ifEmpty { return false }
@@ -95,6 +74,9 @@ object Assent {
     fun isMore(said: String) = words(said).dropWhile { it in setOf("ok", "okay", "yes", "yeah", "good", "great", "um", "uh", "bodi") }.let { w -> MORE.any { w.take(it.size) == it } && w.none { it in setOf("instead", "stop", "cancel", "forget", "rather") } }
     private val MORE = listOf("and", "also", "then", "next", "plus", "after that", "after this", "afterwards", "when you", "once you", "while you", "as well", "oh and").map { it.split(' ') }
 
+    /** They have changed their mind, so what is being done is no longer wanted. */
+    fun isInstead(said: String) = words(said).let { w -> w.any { it in setOf("instead", "stop", "cancel", "forget", "wrong", "wait") } || w.dropWhile { it in setOf("oh", "sorry", "bodi", "um", "uh") }.firstOrNull() in setOf("no", "nope", "actually", "not", "dont", "never") || has(w, listOf("i", "meant")) || has(w, listOf("go", "back")) || has(w, listOf("go", "home")) }
+
     private fun has(all: List<String>, part: List<String>) = part.isNotEmpty() && all.windowed(part.size).any { it == part }
     private fun words(s: String) = WORD.findAll(s).map { plain(it.value) }.toList()
     private fun plain(w: String) = w.lowercase().replace("’", "").replace("'", "")
@@ -105,9 +87,6 @@ object Assent {
     private val SEND = Regex("Send “(.+)” to (.+)\\?", RegexOption.DOT_MATCHES_ALL)
     private val CALL = Regex("Call (.+)\\?")
     private val SENDING = setOf("send", "text", "message", "tell", "reply")
-    private val LEADS = setOf("that", "saying", "say", "says", "him", "her", "them", "send", "text", "message", "reply", "with")
-    private val TRAILS = setOf("to", "please", "thanks", "thank", "you", "on", "in", "via", "using", "whatsapp", "sms", "bodi", "now", "for", "me", "okay", "ok")
-    private val PICTURES = setOf(Character.SURROGATE, Character.OTHER_SYMBOL, Character.PRIVATE_USE)
     private val CALLING = setOf("call", "ring", "phone", "dial")
 
     private val AGAINST = setOf(

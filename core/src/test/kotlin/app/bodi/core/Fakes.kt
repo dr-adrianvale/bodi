@@ -91,7 +91,8 @@ class FakeBody : Body {
     }
     val can = Can(); override val abilities get() = can
     override fun reply(to: app.bodi.core.assist.Note, text: String) = (notes.orEmpty().any { it.key == to.key }).also { if (it) replies += "${to.title}: $text" }
-    override var sendsOrders = false
+    /** Most tests are about what is asked, so here everything is. */
+    override var asksFirst = true
     var mayCall = true; var maySeeContacts = true
     override fun call(number: String) = mayCall && calls.add(number)
     override fun mayReadContacts(ask: Boolean) = maySeeContacts

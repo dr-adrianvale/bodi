@@ -87,7 +87,7 @@ class ConversationTest {
         fun ask(words: String, tool: String, json: String, did: String, tells: String, ms: Long = 1_700) {
             val before = phone.log.size
             g.hears(words); go(200); g.says("On it."); val r = does(tool, json, ms)
-            assertTrue("$words: did ${phone.log.drop(before)}", did.isEmpty() || phone.log.drop(before).any { did in it }); assertTrue("$words: $r", tells in r)
+            assertTrue("$words: did ${phone.log.drop(before)}", did.isEmpty() || phone.log.drop(before).any { did.lowercase() in it.lowercase() }); assertTrue("$words: $r", tells in r || "done already" in r)
             g.says("There you go."); go(700); assertEquals(words, "Ask them" in r, b.busy); assertFalse(words, g.ended)
         }
         ask("Open WhatsApp", "act", act(open("WhatsApp")), "open WhatsApp", "Ada Boateng")
@@ -182,9 +182,9 @@ class ConversationTest {
     }
 
     @Test fun `finds a way to connect, and gives up only when there is none`() = runTest {
-        g.refuse = { if (it.thinks) LiveEvent.Closed(1007, "thinking_level is not supported") else null }; start(); assertFalse(g.ended); assertEquals(listOf(true, false), g.links.map { it.setup.thinks })
+        g.refuse = { if (it.tuned) LiveEvent.Closed(1007, "thinking_level is not supported") else null }; start(); assertFalse(g.ended); assertEquals(listOf(true, false), g.links.map { it.setup.tuned })
         // A place that has been forgotten.
-        g.links.clear(); g.refuse = { if (it.handle != null) LiveEvent.Closed(1008, "session not found") else null }; start(handle = "old"); assertEquals(listOf("old", null), g.links.map { it.setup.handle }); assertTrue(g.link.setup.thinks)
+        g.links.clear(); g.refuse = { if (it.handle != null) LiveEvent.Closed(1008, "session not found") else null }; start(handle = "old"); assertEquals(listOf("old", null), g.links.map { it.setup.handle }); assertTrue(g.link.setup.tuned)
         // Away for ten seconds, in a lift.
         g.event(LiveEvent.TurnOver); go(); g.refuse = { LiveEvent.Closed(0, "") }; g.drop(0); go(6_000); assertFalse(g.ended); g.refuse = { null }; go(6_000); assertFalse(g.ended); assertTrue(g.link.open)
         g.refuse = { LiveEvent.Closed(0, "") }; g.drop(0); go(30_000); assertTrue("internet" in g.problem!!)
@@ -258,8 +258,8 @@ class ConversationTest {
 
     @Test fun `everything Google says about these messages is followed`() {
         val setup = GeminiLine.opening(LiveSetup("gemini-4-live", "Be Bodi", LiveTools.ALL, "Fola", null)).toString()
-        assertEquals("background thinking needs every tool to be like this", LiveTools.ALL.size, Regex("\"behavior\":\"NON_BLOCKING\"").findAll(setup).count()); assertTrue("\"thinkingLevel\":\"LOW\"" in setup)
-        assertFalse("thinking" in GeminiLine.opening(LiveSetup("m", "", LiveTools.ALL, "Fola", null, thinks = false)).toString())
+        assertEquals("background thinking needs every tool to be like this", LiveTools.ALL.size, Regex("\"behavior\":\"NON_BLOCKING\"").findAll(setup).count()); assertFalse("the quickest answers come without it", "thinking" in setup.substringAfter("generationConfig").substringBefore("systemInstruction")); assertTrue("silenceDurationMs" in setup)
+        assertFalse("silenceDurationMs" in GeminiLine.opening(LiveSetup("m", "", LiveTools.ALL, "Fola", null, tuned = false)).toString())
         assertEquals(listOf(LiveEvent.Leaving(9_500)), GeminiLine.read("""{"goAway":{"timeLeft":"9.5s"}}""")); assertEquals(listOf(LiveEvent.Dropped(listOf("a", "b"))), GeminiLine.read("""{"toolCallCancellation":{"ids":["a","b"]}}"""))
         assertEquals(listOf(LiveEvent.Paused, LiveEvent.Thinking(true), LiveEvent.TurnOver), GeminiLine.read("""{"serverContent":{"generationComplete":true,"interactionStatus":"IN_PROGRESS","turnComplete":true}}"""))
         assertTrue("a scrap of silence is not speech", GeminiLine.read("""{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"data":"AAAAAA=="}}]}}}""").isEmpty())

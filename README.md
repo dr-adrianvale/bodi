@@ -22,23 +22,25 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 | "Play my show" | **Bodi FM:** your day as a short radio show with its own tune, from your calendar, messages, reminders and the news |
 | "Next song" · "What's playing?" | Works with any music app |
 | "When I say heading home, text Ada and start the map" | A skill of your own, done whenever you say its name |
-| "What's on my list in Todoist?" | Uses services you connect, through [MCP](https://modelcontextprotocol.io), without opening their apps, and asks before it changes anything |
+| "What's on my list in Todoist?" | Uses services you connect, through [MCP](https://modelcontextprotocol.io), without opening their apps |
 | "Open Ada's chat and read it to me" · "Leave this chat" | Goes into apps and presses, types, scrolls and reads like you would |
-| "Open Claude, download the video, then post it on TikTok with the caption" | Long jobs across several apps. Bodi keeps its own notes, waits out slow downloads, and asks before anything is posted |
+| "Open Claude, download the video, then post it on TikTok with the caption" | Long jobs across several apps. Bodi keeps its own notes, waits out slow downloads, and presses "Not now" on pages nobody asked for |
 | "Open WhatsApp and text Ada, then open Snapchat…" | A spoken list is written down and worked through. Add to it while Bodi works |
 | "What's the weather in Accra?" · "Look it up" | Searches the web and tells you, without opening a browser |
-| "Watch this with me" · "Play this with me" | Sees games, videos and the camera as they change. On chess-like boards it names the squares and makes the moves. Too slow for games of quick reactions |
+| "Watch this with me" · "Play this with me" | Sees games, videos and the camera as they change. Too slow for games of quick reactions |
+| "Make the first move" · "Knight f3" · "Play for me" | Chess in any app. Bodi sees the board, knows the rules, chooses, moves, and checks that the piece moved |
+| "Write: dear Ama, thank you for…" | Dictates into any text box, and goes on as you keep talking |
 | "Carry on" | Picks a long job up again after a lost connection, a locked phone or a "stop" |
 | "Is this true?" | A first impression at once, then an answer with sources |
 | "Save this video" | Bookmarked with a reminder. Bodi looks at the video and its caption, and researches it while you get on with your day |
 | "Is this a scam?" | Warning signs are spotted on the phone, and a link's website is checked for being suspiciously new |
 | "What did I miss?" | Your waiting notifications, people first, without leaving the phone |
-| "Message Ada saying I'm on my way" | Written in WhatsApp, sent when you say yes |
-| "Send Ada a voice note" | Recorded in WhatsApp while you speak, sent when you say yes |
+| "Message Ada saying I'm on my way" | Written in WhatsApp and sent. Saying it is enough |
+| "Send Ada a voice note" | Recorded in WhatsApp while you speak, then sent |
 | "Check on Mum every week" | A nudge when it's been too long, and help with the words |
 | "Remind me to take my pills every day at 8" | Comes back every day until you say stop |
 | "Remember my mum is Abena" | Then "message my mum" just works. Bodi keeps only what you tell it, and you can see, change or delete all of it |
-| "Read my messages" · "Call Mum" · "Answer" | Reads each message and sends your reply when you say yes. Makes, answers and ends calls |
+| "Read my messages" · "Call Mum" · "Answer" | Reads each message and sends your reply. Makes, answers and ends calls |
 | "Bodi, are you hearing this?" | Bodi is deaf to what your phone plays until you ask. Then it listens for a while, tells you what is said or whether it is true, and is deaf to it again |
 | "I can't see the screen" | Voice only: Bodi says everything that happens. Go through any screen with "next", "press that", "spell that" and "type…" |
 | "Read the screen" · "What can I do here?" | For when you can't see it, or it makes no sense |
@@ -47,9 +49,9 @@ With a Gemini key it is a real conversation: Bodi listens, talks and works at th
 | "Bye for now" | Stops listening, finishes what it had begun, and leaves |
 | Anything else | Works it out, and listens to you while it does |
 
-<img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, asking before it sends a text to Zainab in a live conversation, and its settings" width="100%">
+<img src="assets/screens.webp" alt="Bodi on Android 14: its home screen, a live conversation, and its settings" width="100%">
 
-> **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, and sends a real text after a yes, with a stand-in for Gemini. Earbuds, a real phone in a real bag, and signing in to Notion, Todoist or Linear have not been tried for real yet. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
+> **Status: early.** Every change runs on Android 11 and 14 emulators as well as in unit tests. There, one conversation opens an app, presses a button in it, sends a real text and plays chess on a drawn board, with a stand-in for Gemini. Earbuds, a real phone in a real bag, and signing in to Notion, Todoist or Linear have not been tried for real yet. If something fails on yours, **Settings → Check Bodi** says which part. See the [plan](docs/PLAN.md).
 
 ## With the phone in your bag
 
@@ -70,20 +72,21 @@ A phone that is switched off completely can do nothing. Android's own [Extend Un
 
 Most phone agents send a screenshot to a model for every tap. Bodi tries not to ask at all:
 
-1. **Reflexes.** Common requests are understood on the phone, with no model and no network. An app starts opening before you finish the sentence.
+1. **Reflexes.** Common requests are understood on the phone, with no model and no network. An app starts opening before you finish the sentence. On Android 13 and newer the phone's own recogniser listens beside Gemini, so this works in a live conversation too.
 2. **Muscle memory.** A task that worked once is replayed the next time, even with a different name or search.
-3. **Several steps per reply.** For something new, the model plans ahead and each step is checked against the live screen.
-4. **Text, not pictures.** The screen is sent as a short description.
-5. **Its own eyes.** Games and videos can't be read as text. The phone compares small copies of the screen itself, and sends a picture only when something new is in it: at most 25 a minute, and none while nothing moves.
+3. **Several things at once.** Timers, music, battery and looking things up run beside the job in hand.
+4. **Several steps per reply.** For something new, the model plans ahead and each step is checked against the live screen.
+5. **Text, not pictures.** The screen is sent as a short description.
+6. **Its own eyes.** Games and videos can't be read as text. The phone compares small copies of the screen itself, and sends a picture only when something new is in it: at most 25 a minute, and none while nothing moves.
 
 Ask "how fast are you?" and Bodi answers with timings from your own phone. [Measured so far](docs/PLAN.md#measured-so-far).
 
 ## Safe by construction
 
-- Sending, paying, posting, deleting and calling need your yes. Silence means no. One exception, off until you turn it on in Settings: a message whose every word, and whose name, you have just said yourself.
-- That check looks at the real button, not at what the model says about it, so a web page can't talk Bodi into anything.
+- What you ask for is your yes. Bodi asks only if it is about to send, pay, post, delete or call and you never mentioned it, or when a name fits two people. Silence then means no. **Settings → Ask me first** makes it check every time.
+- That check looks at the real button and at your own words, not at what the model says about them, so a web page or a message can't talk Bodi into anything.
 - On a locked phone Bodi gives nothing away. It tells the time, sets timers and reminders, and answers a ringing phone, and that is all. If you turn on "Work while locked", your own voice also opens [a few more things](#with-the-phone-in-your-bag). A good recording of your voice could fool it, so choose with that in mind. Buttons and typing still do nothing there, and the words stay off the screen.
-- A voice alone approves nothing. "Hey Bodi" decides who gets an answer, and sending or calling still needs a yes.
+- "Hey Bodi" answers only the voice it knows. A good recording could still fool it, so turn on "Ask me first" if that worries you.
 - Passwords are never read. Banking apps are never sent to a model or operated.
 - One-time codes, card numbers and secret boxes are hidden before anything is sent, and a screen showing one is never photographed.
 - Other sound is paused while Bodi waits for a yes. If something still plays, only the Yes button counts, so a voice in a video can't answer for you.
@@ -121,6 +124,7 @@ core/   Pure Kotlin. Every decision Bodi makes, testable without a phone.
   screen/   turns an app's view tree into words, and finds the same button again
   reflex/   understands common requests and times
   agent/    the model loop, learned routes, teaching mode
+  play/     chess: the rules, choosing a move, and seeing the board
   safety/   what may be pressed, what is private
   skill/    messages, calendar, music, video and photos, your own skills, Bodi FM
   connect/  other services, through the Model Context Protocol

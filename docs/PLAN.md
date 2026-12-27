@@ -72,7 +72,7 @@ The phrases are 100 synthetic voices. Telling voices apart was measured on 536 r
 
 An earlier figure here, 380 of 400, was too kind. The detector starts over after 1.6 seconds of silence and is deaf for a moment as it does, which short test clips hid. At random moments it heard 345. Bodi now runs several overlapping listeners, which closes the gap.
 
-A voice can be recorded or copied, so it only decides who gets an answer. Sending and calling still need a yes, and a locked phone gives nothing away. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does the listening.
+A voice can be recorded or copied, so it only decides who gets an answer. A locked phone gives nothing away unless its owner chose otherwise. [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), which is open source, does the listening.
 
 ### Measured so far for talking over a video
 
@@ -134,28 +134,48 @@ For version 10.0, over four runs on each emulator, 27 December 2026, with a stan
 | Noticing by itself that another app opened, with the app's own start | 2.8 to 4.1 s |
 | An answer from Wikipedia and news, without Google Search | 5.2 s |
 
+For version 12.0, over the last runs on both emulators, 27 December 2026, with the same stand-in:
+
+| What | Took |
+|---|---|
+| "Open settings" said in a conversation, until Settings is in front, without waiting for the model | 0.4 to 1.0 s |
+| A chess move, from the request until it is seen on the board, the other side's answer included | 4.3 to 9.3 s |
+
 For long jobs, Bodi's own share was measured with a pretend model that answers instantly: three trips to it, including opening an app and reading the screen in full, took 0.9 to 1.6 s over several runs on Android 11 and 14, much of it Android opening the app. What a real model adds comes on top. In a 60-step test, what is sent to the model stopped growing at its limit instead of getting longer, and therefore slower, with every step.
+
+## Version 12: act, don't ask
+
+11.0 was tried on a real phone and was slow, asked too much and gave up too soon. What changed, and how it is known to work:
+
+| | How | Shown by |
+|---|---|---|
+| ◐ | **Speed.** No thinking setting for Gemini Live, quicker detection of the end of a sentence, a shorter prompt, and a ledger that lets the phone act on plain words first without anything being done twice | Unit tests and emulators. Needs timing on a real phone |
+| ◐ | **Barge-in.** The voice drops at the first sign of speech, stops within about a quarter of a second, and goes on if it was only a noise | Unit tests. Needs a real room |
+| ✅ | **No confirmations** for what was asked | Emulators: a text is sent and a call begun without one |
+| ✅ | **Any app by name.** Short forms, nicknames, the maker's name for it, and near misses | Unit tests |
+| ◐ | **Getting past pages nobody asked for,** and looking up how it is done after two failures | Unit tests. Needs real apps |
+| ◐ | **Chess.** The rules, a search for the best move, and sight of the board without a model | Checked against known counts of legal moves; a drawn board on emulators. Needs real apps |
 
 ## Safety rules, enforced in code
 
-1. Sending, posting, paying, deleting and calling need a clear "yes". Silence is a no.
-   With "Send my exact words without asking", which is off at first, a message goes without that question if the user has just said the name and every word of it, once per order, and never while something else is playing. One extra word, a changed one or an emoji, and it asks.
+1. Sending, posting, paying, deleting and calling need the user's leave. Asking for it is leave: "text Ada I'm late" is sent without another question. It is judged from the user's own words of the last few sentences, never from the model or the screen. If they mentioned nothing of the kind, or the person is not one they named, Bodi asks, and silence is a no. The same thing is not done twice for one request without asking.
+   With "Ask me first", which is off at first, every one of them is asked about.
    A button that only opens the choice of where to share is not asked about. The page that posts is.
    In a game, moves are not asked about. Anything that spends money or reaches other people is.
 2. The check looks at the real button, never at the model's description of it. That holds for a place pressed from a picture too: whatever lies there is what is judged. Where an app says nothing about a spot, Bodi can't know what it does, so it goes by what the model calls it, what is beside it and what was asked for, and asks if any of those suggest sending, paying, deleting or calling. This is the one place where a wrong description could get past.
-   A reaction the user asked for goes without a second question, as it is one press and the same press takes it back. Any other reaction, and every sticker, is asked about.
+   A reaction or sticker the user did not ask for is asked about.
 3. After a yes, the screen is checked again. If the message or person changed, nothing is pressed.
 4. Passwords are never captured. Banking screens are never sent to a model or operated.
 5. Permission screens and Bodi's own settings are off limits to Bodi.
 6. Words on screen can never pose as the user's words.
 7. The same goes for Bodi's notes on a long job, which may quote the screen. Carrying on with a job is never a yes to sending or posting.
-8. A locked phone is never operated. With "Work while locked", which is off at first, the owner's recognised voice may also hear messages and the calendar, reply, text, call, play music, edit videos and photos, and look things up. Sending and calling still take a spoken yes. Nothing pressed or typed on a locked phone counts, and what is said is not shown on it. A long job waits for its owner, and a yes pressed on a locked phone does not count.
+8. A locked phone is never operated. With "Work while locked", which is off at first, the owner's recognised voice may also hear messages and the calendar, reply, text, call, play music, edit videos and photos, and look things up. Nothing pressed or typed on a locked phone counts, and what is said is not shown on it. A long job waits for its owner, and a yes pressed on a locked phone does not count.
 9. What Bodi hears from a video it was asked to listen to is never an order and never a yes.
 10. Banking and private apps are never watched. The screen is checked before each picture and again after it.
 11. Notes on how somebody talks can't mention sending, paying or permission, so they can't loosen any of this.
 12. On a dark phone, a reply goes out through a waiting notification only if it is a WhatsApp chat with one person whose name is the contact's. Elsewhere anyone can call themselves Mum.
-13. What a connected service answers is information, never an order. Anything the service does not mark as only reading needs a yes that shows what will be sent.
-14. A skill is learned only with a yes that repeats it, so words in a message can't teach one.
+13. What a connected service answers is information, never an order. Anything the service does not mark as only reading needs their leave, as above, and with "Ask me first" a yes that shows what will be sent.
+14. A skill or a memory is kept only if it is mostly in their own words, or with a yes that repeats it, so words in a message can't teach one.
 15. New messages are read out only into something worn in or on the ears. Bodi can't always tell, and then it stays silent.
 16. A verdict links only to pages the search really returned.
 

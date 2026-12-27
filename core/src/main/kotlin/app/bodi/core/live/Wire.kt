@@ -64,7 +64,7 @@ interface Wire {
 }
 
 /** What a line is opened with. */
-class LiveSetup(val model: String, val system: String, val tools: List<ToolSpec>, val voice: String, val handle: String?, /** Plans in the background while it talks. */ val thinks: Boolean = true)
+class LiveSetup(val model: String, val system: String, val tools: List<ToolSpec>, val voice: String, val handle: String?, /** With settings of Bodi's own for when a sentence has ended. Off if the server won't have them. */ val tuned: Boolean = true)
 
 fun interface Line {
     /** Returns at once. [on] is called from another thread, always in order, and ends with [LiveEvent.Closed]. */
@@ -115,8 +115,7 @@ class GeminiLine(private val key: String, private val url: String = URL, client:
                 put("model", "models/${s.model}")
                 putJsonObject("generationConfig") {
                     putJsonArray("responseModalities") { add(JsonPrimitive("AUDIO")) }
-                    // The least that plans several steps and uses tools in the background while it goes on talking. More would only be slower.
-                    if (s.thinks) putJsonObject("thinkingConfig") { put("thinkingLevel", "LOW") }
+                    // No thinkingConfig, which means the least thinking and the quickest answers. Any more is done first and heard as silence.
                     putJsonObject("speechConfig") { putJsonObject("voiceConfig") { putJsonObject("prebuiltVoiceConfig") { put("voiceName", s.voice) } } }
                 }
                 putJsonObject("systemInstruction") { putJsonArray("parts") { addJsonObject { put("text", s.system) } } }
@@ -125,13 +124,15 @@ class GeminiLine(private val key: String, private val url: String = URL, client:
                         putJsonArray("functionDeclarations") { s.tools.forEach { t -> addJsonObject { put("name", t.name); put("description", t.description); put("behavior", "NON_BLOCKING"); if (takesAnything(t)) put("parameters", plain(t.schema)) } } }
                     }
                 }
+                // Usually it waits rather long to be sure that someone has finished. Speech is let through by the phone, so the start can be as it is.
+                if (s.tuned) putJsonObject("realtimeInputConfig") { putJsonObject("automaticActivityDetection") { put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH"); put("silenceDurationMs", 420); put("prefixPaddingMs", 120) } }
                 // Both sides as text too: for the card, and so that a yes can be checked.
                 putJsonObject("inputAudioTranscription") {}
                 putJsonObject("outputAudioTranscription") {}
                 putJsonObject("sessionResumption") { s.handle?.let { put("handle", it) } }
                 // Without this a conversation is cut off after a quarter of an hour.
                 // Old screens are most of it, and carrying fewer of them means quicker answers.
-                putJsonObject("contextWindowCompression") { put("triggerTokens", 60_000); putJsonObject("slidingWindow") { put("targetTokens", 25_000) } }
+                putJsonObject("contextWindowCompression") { put("triggerTokens", 40_000); putJsonObject("slidingWindow") { put("targetTokens", 16_000) } }
             }
         }
 

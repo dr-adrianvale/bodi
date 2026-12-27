@@ -1,6 +1,7 @@
 package app.bodi.core.action
 
 import app.bodi.core.live.Glimpse
+import app.bodi.core.play.Pixels
 import app.bodi.core.screen.Board
 import app.bodi.core.screen.Bounds
 import app.bodi.core.screen.ScreenSnapshot
@@ -30,6 +31,10 @@ interface Phone {
     suspend fun looksDifferent(board: Board? = null): Boolean? = null
     /** After a picture with a board: its squares that changed since the picture before, or none if that can't be told. */
     val moved: List<String> get() = emptyList()
+    /** Something is looked at here for a while, so whatever Bodi draws moves off it if it can. */
+    fun makeRoom(area: Bounds) = Unit
+    /** The screen as plain numbers, perhaps smaller than it is. Null if it can't be photographed. With [clear], Bodi's own windows are moved out of it first. */
+    suspend fun pixels(clear: Boolean = true): Pixels? = null
     /** A quick look, for watching. Null if it can't be had just now. */
     suspend fun glimpse(): Glimpse? = null
     suspend fun tap(node: UiNode, on: ScreenSnapshot): Boolean
@@ -50,6 +55,10 @@ interface Phone {
     suspend fun openApp(name: String): Boolean
     /** True if [name] can only mean one installed app. Must answer at once. */
     fun isApp(name: String): Boolean = false
+    /** True if [name] leads to some installed app, even if it is not its whole name. Must answer at once. */
+    fun finds(name: String): Boolean = isApp(name)
+    /** Installed apps whose names are nearest to one that could not be found. */
+    fun near(name: String): List<String> = emptyList()
     suspend fun openUrl(url: String): Boolean
 
     /** Returns as soon as the screen has changed and gone quiet, or when [timeoutMs] is up. */

@@ -35,7 +35,7 @@ class QuickTest {
     }
 
     @Test fun `nothing else happens before the sentence is over`() = runTest {
-        val b = bodi(); listOf("go back", "next", "tap send", "message Ada saying hi", "open whatsapp and tell Ada hi", "torch on").forEach(b::overhear); runCurrent()
+        val b = bodi(); listOf("go back", "next", "tap send", "message Ada saying hi").forEach { b.overhear(it) }; runCurrent()
         assertTrue("${phone.log}", phone.log.isEmpty()); assertTrue(body.device.isEmpty())
     }
 

@@ -33,7 +33,7 @@ sealed interface Step {
     @Serializable data class DoubleTap(val target: Target) : Step
     /** From [target] to [to], or a short way in [direction]. With [hold] it picks the thing up first, which is dragging. */
     @Serializable data class Swipe(val target: Target, val to: Target.Spot? = null, val direction: Direction? = null, val hold: Boolean = false) : Step
-    @Serializable data class Type(val target: Target?, val text: String, val submit: Boolean = false) : Step
+    @Serializable data class Type(val target: Target?, val text: String, val submit: Boolean = false, /** After what is there already. */ val add: Boolean = false) : Step
     @Serializable data class Scroll(val direction: Direction, val target: Target? = null) : Step
     @Serializable data class Press(val key: SystemKey) : Step
     @Serializable data class OpenApp(val name: String) : Step

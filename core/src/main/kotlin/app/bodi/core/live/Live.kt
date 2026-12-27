@@ -71,12 +71,21 @@ interface Hands {
     fun overtake() = Unit
     /** What is left of a longer job, in its own words, or nothing. */
     fun left(): List<String> = emptyList()
-    /** The user's own order, word for word, may be sent without asking. */
-    val ordersSend: Boolean get() = false
+    /** What is being done now is only waiting for something, so it may make way. */
+    val waiting: Boolean get() = false
+    /** Something goes on by itself, such as a game, so the conversation should too. */
+    val engaged: Boolean get() = false
+    /** This call touches neither the screen nor anything another call uses, so it needn't wait for one. */
+    fun atOnce(name: String, input: JsonObject): Boolean = false
     /** A quick look at the screen, if watching it would help just now and may be done. */
     suspend fun glimpse(): Glimpse? = null
-    /** Words that may still be growing. What can do no harm may be started before the model has decided. */
-    fun overhear(words: String) = Unit
+    /**
+     * Words that may still be growing, and which ear they came [by]. With [still] nothing has been added for a moment.
+     * What is plain, does no harm and can be undone is done at once, before the model has even heard the end.
+     */
+    fun overhear(words: String, by: String, still: Boolean) = Unit
+    /** That sentence is over. */
+    fun heardOut(by: String) = Unit
     fun stop()
     fun locked(): Boolean
     fun log(asked: String, answer: String)
@@ -170,7 +179,7 @@ class Live(
     /** This connection has opened, not only an earlier one. */
     private var opened = false
     private var away = true
-    private var thinks = true
+    private var tuned = true
     /** The phone has been used in this conversation, so they are in the middle of something. */
     private var handsOn = false
     private val news = ArrayList<String>()
@@ -214,7 +223,7 @@ class Live(
         val mine = ++number
         dialled = clock(); lastEvent = dialled
         ready = false; opened = false; thinking = false; speaking = false; leaveBy = 0
-        val setup = LiveSetup(models[attempt.coerceAtMost(models.lastIndex)], LiveTools.PROMPT + "\n\n" + hands.briefing(personal), LiveTools.ALL, voice, handle.takeIf { personal }, thinks)
+        val setup = LiveSetup(models[attempt.coerceAtMost(models.lastIndex)], LiveTools.PROMPT + "\n\n" + hands.briefing(personal), LiveTools.ALL, voice, handle.takeIf { personal }, tuned)
         wire = line.open(setup) { events.trySend(mine to it) }
         running += scope.launch { delay(OPENS_MS); if (mine == number && !ready && !over) lost(LATE, "no answer") }
     }
@@ -285,18 +294,11 @@ class Live(
         if (yesNo && yes != null && clock() - yes.second < AGREED_MS && Assent.covers(yes.first, text) && hands.reply("yes")) return stage.note("already agreed")
         // Whatever is answered next has to be the user's.
         deafen()
-        // They gave this very order, for this person and in these words, and chose not to be asked about those. It is good for one.
-        if (yesNo && hands.ordersSend && !stage.othersPlaying && !overhearing.unsure && overhearing.allows("act") && ordered != begun && clock() - heardLast < AGREED_MS && Assent.ordered(utterance.toString(), text) && hands.reply("yes")) {
-            ordered = begun; return stage.note("their own words, so not asked")
-        }
         if (leaving) stage.rest(false)
         val q = Question(text, yesNo, clock())
         question = q
         current?.let { news(it, Asks(q)) }
     }
-    /** Which order has been carried out, and when they last spoke. */
-    private var ordered = -1L
-    private var heardLast = 0L
     fun settled() { question = null; lastActive = clock(); if (leaving) stage.rest(true) }
 
     // ---- Goodbye ------------------------------------------------------------------------------
@@ -320,6 +322,8 @@ class Live(
     }
 
     /** What the user has said lately, for judging whether they really mentioned someone. */
+    /** Which sentence of theirs is the latest. */
+    val sentence get() = begun
     fun lately() = (recent + utterance.toString()).joinToString(". ")
 
     /** The user has just told Bodi, in these words, to remember something. */
@@ -337,17 +341,18 @@ class Live(
                 whenReady.forEach { wire?.words(it) }; whenReady.clear()
                 if (away) { away = false; stage.open() }
             }
-            is LiveEvent.Voice -> { lastActive = clock(); modelActs(); question?.let { if (it.told && it.voiced == 0) it.voiced = now }; if (holding != null) hush(); speaking = true; if (!aside) stage.play(e.pcm) }
-            is LiveEvent.Said -> { modelActs(); if (!aside) { stage.said(e.text, first = answer.isEmpty()); answer.append(e.text); overhearing.said(e.text) } }
+            is LiveEvent.Voice -> if (!muted) { lastActive = clock(); modelActs(); question?.let { if (it.told && it.voiced == 0) it.voiced = now }; if (holding != null && !barged) hush(); speaking = true; if (!aside) stage.play(e.pcm) }
+            is LiveEvent.Said -> if (!muted) { modelActs(); if (!aside) { stage.said(e.text, first = answer.isEmpty()); answer.append(e.text); overhearing.said(e.text) } }
             is LiveEvent.Heard -> heard(e.text)
             LiveEvent.Interrupted -> {
+                muted = false; barged = false
                 // Only the first time, or a noisy street would have it repeat itself for ever.
                 if (utteranceOver && answer.isNotEmpty() && !cutBefore) { cutBefore = true; if (!DONE.containsMatchIn(answer)) owe(cutOff(answer.toString())) }
                 val noise = utteranceOver && answer.isNotEmpty() && stage.playing
                 pause(); if (noise) waitAndHear() else hush(); finishTurn(); lastAct = Long.MIN_VALUE / 2
             }
-            LiveEvent.Paused -> { pause(); if (answer.isNotEmpty() && !answer.endsWith(" ")) { answer.append(' '); stage.said(" ", first = false) } }
-            LiveEvent.TurnOver -> { pause(); retries = 0; val asks = answer.trimEnd().endsWith('?'); finishTurn(); yesWithoutModel(); if (overhearing.answered) deafen() else if (!asks) keepGoing() }
+            LiveEvent.Paused -> { muted = false; barged = false; pause(); if (answer.isNotEmpty() && !answer.endsWith(" ")) { answer.append(' '); stage.said(" ", first = false) } }
+            LiveEvent.TurnOver -> { muted = false; barged = false; pause(); retries = 0; val asks = answer.trimEnd().endsWith('?'); finishTurn(); yesWithoutModel(); if (overhearing.answered) deafen() else if (!asks) keepGoing() }
             is LiveEvent.Thinking -> thinking = e.on
             is LiveEvent.Calls -> { lastActive = clock(); modelActs(); e.calls.forEach(::call) }
             is LiveEvent.Dropped -> { refused += e.ids; works.filter { !it.started && it.by.call.id in e.ids }.forEach { it.dropped = true; it.job?.cancel() } }
@@ -363,9 +368,39 @@ class Live(
      */
     private fun waitAndHear() {
         stage.hold(true); holding?.cancel()
-        holding = scope.launch { delay(HOLD_MS); holding = null; if (!over) { stage.note("only a noise, so going on"); stage.hold(false) } }.also { running += it }
+        holding = scope.launch { delay(HOLD_MS); holding = null; if (!over) { stage.note("only a noise, so going on"); if (barged) { barged = false; if (++jumpy >= JUMPS) calm = clock() + CALM_MS }; stage.hold(false) } }.also { running += it }
     }
     private var holding: Job? = null
+
+    /**
+     * The phone itself heard the user begin to speak, which is well before the server can say so. Bodi stops in the
+     * middle of the word and listens. If no words come it goes on from there, and after a few such mistakes in a noisy
+     * place it leaves the judging to the server again.
+     */
+    fun theySpeak() {
+        if (over || aside || leaving || overhearing.on || holding != null || clock() < calm || !(speaking || stage.playing)) return
+        barged = speaking; stage.note("they are speaking"); waitAndHear()
+    }
+    /** Stopped here, but the server is still sending the rest. */
+    private var barged = false
+    /** They spoke over it, so the rest is not wanted. */
+    private var muted = false
+    private var jumpy = 0
+    private var calm = 0L
+    /** This place, or this phone's own echo, has been taken for them too often, so nothing is made of sounds for a while. */
+    val calmly get() = clock() < calm
+
+    /** Words from the phone's own recogniser, which is quicker than the server. They only ever start what is plain, and never answer a question. */
+    fun quickly(words: String, still: Boolean) {
+        if (over || aside || leaving || !ready || overhearing.on || overhearing.unsure || question != null || stage.othersPlaying) return
+        if (words.isNotBlank()) { lastActive = clock(); if (holding != null) cut(); hands.overhear(words, "phone", still) }
+        if (still) return hands.heardOut("phone")
+        near = words
+        running += scope.launch { delay(STILL_MS); if (!over && near == words && question == null) hands.overhear(words, "phone", still = true) }
+    }
+    private var near = ""
+    /** Those were words, so what Bodi was saying is over. */
+    private fun cut() { if (barged) muted = true; barged = false; jumpy = 0; hush() }
     private fun hush() { holding?.cancel(); holding = null; stage.hush() }
 
     // ---- What they say ---------------------------------------------------------------------
@@ -373,6 +408,7 @@ class Live(
     private fun begin() {
         if (!utteranceOver) return
         utterance.toString().trim().let { if (it.isNotEmpty()) { recent += it; while (recent.size > 5) recent.removeFirst() } }
+        hands.heardOut("server")
         utterance = StringBuilder(); utteranceOver = false; stopped = false; begun = clock(); begunAt = now; stuck = false; urged = 0
         if (answer.isNotEmpty()) { aloud = answer.toString(); aloudAt = now }
     }
@@ -381,14 +417,14 @@ class Live(
         if (piece.isBlank() && utterance.isEmpty()) return
         lastActive = clock()
         if (overhearing.unsure) { val enough = overhearing.heard(piece); stage.overheard(overhearing.words); if (enough) deafen(); return }
-        if (holding != null) hush()
+        if (holding != null) cut()
         overhearing.trust()
         begin()
         utterance.append(piece)
         heardAt = now; lastWords = clock()
         val words = utterance.toString().trim()
         stage.heard(words)
-        judge(); cutBefore = false; heardLast = clock()
+        judge(); cutBefore = false
         val before = spoken
         if (question == null && !stage.othersPlaying && Assent.isBye(words)) running += scope.launch {
             delay(BYE_MS)
@@ -401,7 +437,10 @@ class Live(
         }
         // Late words from something it is already answering are not a new request.
         if (words.any(Char::isLetter) && (due != null || !speaking && clock() - lastAct > ACTING_MS)) owe(words())
-        if (!busy && question == null && !stage.othersPlaying && clock() - lastCall > OVERHEAR_MS) hands.overhear(words)
+        if (question == null && !stage.othersPlaying) {
+            hands.overhear(words, "server", still = false)
+            running += scope.launch { delay(STILL_MS); if (!over && question == null && utterance.toString().trim() == words) hands.overhear(words, "server", still = true) }
+        }
         // Stopping is too important to wait for the model to think about it.
         if (!stopped && busy && Reflex.understand(words) == Intent.Stop) running += scope.launch {
             delay(STOP_MS)
@@ -425,7 +464,6 @@ class Live(
     /** The model has begun to answer, so whatever comes next is a new sentence. */
     private fun modelActs() { utteranceOver = true; lastAnswer = clock(); lastAct = clock(); ignored = 0; due?.let { if (spoken >= it.after) due = null } }
     private var lastAct = Long.MIN_VALUE / 2
-    private var lastCall = Long.MIN_VALUE / 2
     /** Sentences in a row that got no reaction of any kind. */
     private var ignored = 0
     private fun pause() { if (speaking) { speaking = false; spoken++; stage.ended() } }
@@ -518,7 +556,6 @@ class Live(
 
     private fun call(c: Asked) {
         val call = c.call
-        lastCall = clock()
         stage.note("asked for ${call.name}")
         when (call.name) {
             "stop" -> { halt(); reply(c, "Stopped.") }
@@ -527,15 +564,21 @@ class Live(
             "answered" -> running += scope.launch { answered(c) }
             // These touch neither the screen nor the user, so they never wait behind something slow.
             "watch" -> { val on = (call.input["on"] as? JsonPrimitive)?.booleanOrNull != false; watchUntil = if (on) clock() + ((call.input["minutes"] as? JsonPrimitive)?.intOrNull ?: 5).coerceIn(1, 15) * 60_000L else 0; eyes.forget(); reply(c, if (on) LiveTools.WATCHING else "You have stopped watching.") }
-            in ASIDE -> running += scope.launch {
+            in ASIDE -> aside(c)
+            "built_in" -> if (hands.atOnce(call.name, call.input)) aside(c) else begin(c)
+            else -> begin(c)
+        }
+        running.removeAll { it.isCompleted }
+    }
+
+    private fun aside(c: Asked) {
+        val call = c.call
+        running += scope.launch {
                 val r = runCatching { hands.use(call.name, call.input) }.getOrElse { if (it is CancellationException) throw it; Hands.Result("That did not work.") }
                 r.picture?.let { wire?.picture(it); delay(PICTURE_MS) }
                 if (!aside && !over) r.sound?.let { stage.play(it); stage.ended() }
                 reply(c, r.text)
             }
-            else -> begin(c)
-        }
-        running.removeAll { it.isCompleted }
     }
 
     /** "Bodi, are you hearing this?" */
@@ -568,9 +611,9 @@ class Live(
             before = "Before this: ${n.text}\nAnd now: "
         }
         works.firstOrNull { same(it.by, c) && it.by.batch != c.batch }?.let { return listen(it, c) }
-        // Told something new while still at the last thing: that stops where it safely can, and what had not begun is forgotten.
-        // "And then open Snapchat" only makes the list longer.
-        if (works.isNotEmpty() && !utterance.isBlank() && !Assent.isMore(utterance.toString()) && works.any { begun > it.at + LAG_MS }) {
+        // Something new only makes the list longer, unless they are changing their mind or the last thing is just waiting. Then that
+        // stops where it safely can, and what had not begun is forgotten.
+        if (works.isNotEmpty() && !utterance.isBlank() && (Assent.isInstead(utterance.toString()) || hands.waiting && !Assent.isMore(utterance.toString())) && works.any { begun > it.at + LAG_MS }) {
             works.filter { begun > it.at + LAG_MS && !it.started }.forEach { it.job?.cancel() }
             hands.overtake()
         }
@@ -698,8 +741,8 @@ class Live(
             if (clock() - lastActive > (if (hands.left().isEmpty()) LEAVES_MS else QUIET_MS) || clock() - leftAt > GONE_MS) end()
             return
         }
-        if (watching) lastAnswer = clock()
-        if (watching || overhearing.on || stage.playing || speaking || busy || question != null || !ready) { lastActive = clock(); lastAnswer = clock(); return }
+        if (watching || hands.engaged) lastAnswer = clock()
+        if (watching || hands.engaged || overhearing.on || stage.playing || speaking || busy || question != null || !ready) { lastActive = clock(); lastAnswer = clock(); return }
         // With a video on, most of what it hears is not for it. "Hey Bodi" or the orb brings it back.
         if (stage.othersPlaying && clock() - lastAnswer > ASIDE_MS * if (handsOn) 3 else 1) return end()
         // In the middle of doing things, people stop to look and read before they ask for the next one.
@@ -721,13 +764,13 @@ class Live(
             // A place in an old conversation that has been forgotten, or that the server will not go back to.
             !opened && handle != null && code != 0 && !used -> { handle = null; connect() }
             // It was let in, and then something it was asked to do was not allowed.
-            opened && code == 1007 && thinks && ++retries <= TRIES -> { thinks = false; connect() }
+            opened && code == 1007 && tuned && ++retries <= TRIES -> { tuned = false; connect() }
             wasReady && !used && ++retries <= TRIES -> { away = true; stage.reconnecting(); running += scope.launch { delay(300L * retries * retries); if (!over) connect() } }
             !wasReady && code != 0 && !used && "not found" in why && attempt < models.lastIndex -> { attempt++; connect() }
             !wasReady && "voice" in why && voice != GeminiLine.VOICE -> { voice = GeminiLine.VOICE; connect() }
-            !wasReady && thinks && code > 0 && !used -> { thinks = false; connect() }
+            !wasReady && tuned && code > 0 && !used -> { tuned = false; connect() }
             used -> end("Your Gemini key has used all it is allowed for now. Google sets that limit, and it resets with time.")
-            !wasReady && code > 0 && attempt < models.lastIndex -> { attempt++; thinks = true; connect() }
+            !wasReady && code > 0 && attempt < models.lastIndex -> { attempt++; tuned = true; connect() }
             code <= 0 -> end("I can't reach the internet right now.")
             else -> end("Gemini's live voice isn't working right now.")
         }
@@ -745,9 +788,8 @@ class Live(
         const val TALKING_MS = 1_500L
         /** Words heard this soon after the model has acted are most likely the ones it acted on. */
         const val ACTING_MS = 1_500L
-        const val OVERHEAR_MS = 3_000L
         const val LAG_MS = 1_000L
-        val USES = setOf("act", "read_screen", "look", "message", "teach")
+        val USES = setOf("act", "read_screen", "look", "message", "teach", "chess")
         val ASIDE = setOf("remind", "keep_track", "learned", "web") + Skills.NAMES - Skills.ASKS
         /** Times it is sent back to try again for one request. */
         const val URGES = 2
@@ -755,6 +797,11 @@ class Live(
         val QUIETLY = setOf("stop", "goodbye", "learned", "listen_in", "watch")
         /** Long enough for the first words to be recognised. */
         const val HOLD_MS = 800L
+        /** Without another word for this long, what they said can be acted on. */
+        const val STILL_MS = 280L
+        /** Noises taken for them before the phone is no longer believed, and for how long. */
+        const val JUMPS = 2
+        const val CALM_MS = 90_000L
         val DONE = Regex("[.!?…][”\"')]*\\s*$")
         const val QUIET_MS = 25_000L
         const val GLIMPSE_MS = 500L
@@ -772,7 +819,7 @@ class Live(
         const val PICTURE_MS = 400L
         const val LATE_MS = 1_500L
         const val HEARD_MS = 4_000L
-        const val YES_MS = 600L
+        const val YES_MS = 350L
         const val READ_MS = 1_500L
         const val AGREED_MS = 45_000L
         const val GAP_MS = 8_000L

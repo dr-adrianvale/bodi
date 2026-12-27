@@ -10,6 +10,7 @@ import app.bodi.core.screen.ScreenSnapshot
 import app.bodi.core.screen.Selector
 import app.bodi.core.screen.UiNode
 import java.net.URI
+import java.net.URLDecoder
 
 sealed interface Verdict {
     data object Go : Verdict
@@ -123,7 +124,11 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
         if (host in SEARCH_HOSTS && (path.length <= 1 || SEARCH_PATHS.any { path.startsWith(it) })) return Verdict.Go
         val carriesData = uri.rawQuery != null || uri.rawUserInfo != null || uri.rawFragment != null || path.length > 80 || host.split('.').any { it.length > 24 }
         val named = host.removePrefix("www.").let { h -> h in request.lowercase() || mentions(request, h.substringBefore('.')) }
-        return if (!carriesData || named) Verdict.Go else Verdict.Ask("Open a page on $host?", "Its address carries extra information.", url)
+        // Looking for what they asked about tells the page nothing they did not say themselves.
+        val asked = request.lowercase().split(NOT_WORD).toSet()
+        val added = runCatching { URLDecoder.decode(uri.rawPath.orEmpty() + " " + uri.rawQuery.orEmpty(), "UTF-8") }.getOrDefault("?").lowercase().split(NOT_WORD).filter { (it.length > 2 || it.any(Char::isDigit)) && it !in asked && it !in ADDRESS }
+        val theirs = uri.rawUserInfo == null && uri.rawFragment == null && url.length < 160 && added.isEmpty()
+        return if (!carriesData || named || theirs) Verdict.Go else Verdict.Ask("Open a page on $host?", "Its address carries extra information.", url)
     }
 
     private fun ask(n: UiNode, screen: ScreenSnapshot, request: String, draft: String?): Verdict {
@@ -149,7 +154,9 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
             recipient != null && CALL.containsMatchIn(label) -> " ($recipient)"
             else -> ""
         }
-        val several = if (row == null && Selector.of(n, screen).matches > 1) "There are several of these, and I can't tell which one this is." else null
+        // "Confirm" does not say what is being confirmed, but the page does.
+        val pays = AGREES.containsMatchIn(label) && PAYS.containsMatchIn(screen.allText)
+        val several = if (pays) "This page is about a payment." else if (row == null && Selector.of(n, screen).matches > 1) "There are several of these, and I can't tell which one this is." else null
         return Verdict.Ask("Press “${label.take(120)}”$beside in ${screen.appName}?", several)
     }
 
@@ -223,6 +230,10 @@ class RiskGate(private val privateApps: PrivateApps = PrivateApps(), private val
         )
         /** What is worth asking about in a game. */
         private val AT_STAKE = Regex("\\b(?:buy|purchase|pay|checkout|subscribe|price|offer|deal|bet|wager|stake|spin|deposit|withdraw|send|invite|share|post|gift|donate|delete|reset|confirm|install|store|shop)\\b|[$€£¥₵₦₹]", RegexOption.IGNORE_CASE)
+        /** What addresses are made of, whoever they belong to. */
+        private val ADDRESS = setOf("search", "query", "keyword", "keywords", "results", "result", "html", "find", "term", "text", "page", "type", "lang", "www", "com", "field", "all", "and", "for", "the")
+        private val AGREES = Regex("\\b(?:confirm|submit|accept|agree|approve|authori[sz]e|continue|complete)\\b", RegexOption.IGNORE_CASE)
+        private val PAYS = Regex("\\b(?:payment|checkout|order summary|total to pay|amount due|card number|pay with|transfer)\\b", RegexOption.IGNORE_CASE)
         /** What people call a send button that is only a picture. */
         private val ARROWS = setOf("arrow", "plane", "tick", "checkmark")
         private val SHARE = Regex("(?:share|forward)(?: (?:video|post|photo|link|this))?(?:[ ,.]+[\\d.,]+ ?[km]?(?: shares?)?)?", RegexOption.IGNORE_CASE)

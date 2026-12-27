@@ -3,6 +3,7 @@ package app.bodi.core
 import app.bodi.core.action.Apps
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppsTest {
@@ -45,5 +46,13 @@ class AppsTest {
         assertNull(find("Spotify"))
         assertNull(find("texts"))
         assertNull(find("  "))
+    }
+
+    @Test fun `the name people say is found, whatever is written under the icon`() {
+        val more = Apps(apps + listOf("YT Music" to "com.google.android.apps.youtube.music", "YouTube" to "com.google.android.youtube", "Teams" to "com.microsoft.teams", "Calendar" to "com.google.android.calendar", "Prime Video" to "com.amazon.avod", "My MTN" to "com.mtn.app", "Sheets" to "com.google.android.apps.docs.editors.sheets"))
+        assertEquals("com.google.android.apps.youtube.music", more.find("YouTube Music")); assertEquals("com.google.android.apps.youtube.music", more.find("you tube music")); assertEquals("com.google.android.youtube", more.find("YouTube"))
+        assertEquals("com.microsoft.teams", more.find("Microsoft Teams")); assertEquals("com.google.android.calendar", more.find("Google Calendar")); assertEquals("com.amazon.avod", more.find("Amazon Prime Video") ?: more.find("Amazon Video"))
+        assertEquals("com.google.android.apps.docs.editors.sheets", more.find("google sheets")); assertEquals("com.mtn.app", more.find("the MTN app"))
+        assertTrue(more.isCertain("youtube music")); assertEquals("YT Music", more.near("youtube musik player")[0])
     }
 }

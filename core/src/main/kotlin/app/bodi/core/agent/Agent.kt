@@ -116,6 +116,7 @@ class Agent(
 
         while (true) {
             if (calls >= checkInEvery && coach) return end(Ending.FAILED, "Let's stop there for now. Ask me again when you want to go on.")
+            if (calls >= MOST) return end(Ending.PAUSED, "That was a long one, so I've stopped there.")
             if (calls > 0 && calls % checkInEvery == 0 && !human.approve("This is a long one, and I'm still going. Shall I carry on?", null)) return end(Ending.PAUSED, "I've stopped there.")
             calls++
             val reply = think(messages, patient = calls > 3)
@@ -306,5 +307,7 @@ class Agent(
     private companion object {
         val WAITS = listOf(5_000L, 15_000L, 30_000L)
         const val UNLOCK_MS = 10 * 60_000L
+        /** However well it seems to go, something is wrong by then. */
+        const val MOST = 160
     }
 }

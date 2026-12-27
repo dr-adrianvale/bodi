@@ -41,6 +41,9 @@ class Crowd(private val owner: FloatArray?, private val whose: (sound: FloatArra
     /** It sounded a little like the owner, so it must not be learnt as somebody else. */
     private var maybe = false
 
+    /** What is heard just now is let through. */
+    val letsIn get() = open || quiet > 0
+
     /** Whoever talks in the next seconds is the owner, as when they have just said "Hey Bodi". */
     fun trust() { trusted = TRUSTED; open = true; doubts = 0 }
 

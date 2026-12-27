@@ -328,7 +328,7 @@ class MainActivity : ComponentActivity() {
         val knows = service?.knowsVoice == true && s.heyBodi
         Heading("Phone in your bag")
         Text("Put your earbuds in and say “Hey Bodi”. Ask for your messages, answer them, call, or check your calendar with the screen off.", Modifier.padding(bottom = 6.dp), color = Soft, fontSize = 15.sp, lineHeight = 21.sp)
-        Toggle("Work while locked", if (!knows) "Turn on “Hey Bodi” first" else "Your voice is then enough to read your messages and calendar out, and with a spoken yes to send and call. A good recording of you could fool it. Uses more battery on the phone and the earbuds", free, knows || free) { on ->
+        Toggle("Work while locked", if (!knows) "Turn on “Hey Bodi” first" else "Your voice is then enough to read your messages and calendar out, and to send and call. A good recording of you could fool it. Uses more battery on the phone and the earbuds", free, knows || free) { on ->
             free = on; s.handsFree = on
             if (on) { s.heyWhenScreenOff = true; ask.launch(arrayOf(Manifest.permission.CALL_PHONE, Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.SEND_SMS, *EARBUDS)) }
             service?.heySettingsChanged()
@@ -404,8 +404,8 @@ class MainActivity : ComponentActivity() {
                 Heading("Without looking")
                 var on by remember(refresh) { mutableStateOf(app.settings.voiceOnly) }
                 Toggle("Voice only", "Bodi says everything that happens, so you never need to see the screen", on, true) { yes -> on = yes; BodiService.running?.let { it.voiceOnly = yes } ?: run { app.settings.voiceOnly = yes }; refresh++ }
-                var orders by remember { mutableStateOf(app.settings.sendsOrders) }
-                Toggle("Send my exact words without asking", "“Tell Ada I'm on my way” goes out at once if Bodi heard the name and every word. Anything else is still asked about, once", orders, true) { yes -> orders = yes; app.settings.sendsOrders = yes }
+                var asks by remember { mutableStateOf(app.settings.asksFirst) }
+                Toggle("Ask me first", "Bodi checks with you before it sends, calls, buys or deletes. When this is off, asking for it is enough", asks, true) { yes -> asks = yes; app.settings.asksFirst = yes }
                 var sees by remember { mutableStateOf(!app.settings.neverWatch) }
                 Toggle("Watch games and videos", "While you talk, pictures of what changes in games, videos, the camera and apps like Snapchat go to your AI service. Never from banking or private apps", sees, true) { yes -> sees = yes; app.settings.neverWatch = !yes }
             }

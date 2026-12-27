@@ -128,10 +128,13 @@ class OrbView(context: Context) : View(context) {
     // Its window never takes the keyboard, so the grey square Android draws for focus would mean nothing.
     init { defaultFocusHighlightEnabled = false }
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = resources.displayMetrics.density * 1.5f }
+    private val body = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val lobe = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+    private val inside = android.graphics.Path()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-    private var smooth = 0f
     private var downX = 0f; private var downY = 0f; private var dragging = false
     private val hold = Runnable { dragging = true; performLongClick() }
 
@@ -143,38 +146,87 @@ class OrbView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         val r = minOf(w, h) / 2f
-        paint.shader = RadialGradient(w / 2f - r * .28f, h / 2f - r * .34f, r * 1.25f, intArrayOf(Color.WHITE, 0xFFF2FFBE.toInt(), Skin.VOLT, 0xFF6F8F12.toInt(), 0xFF2A3608.toInt()), floatArrayOf(0f, .16f, .5f, .84f, 1f), Shader.TileMode.CLAMP)
+        // Everything is drawn around the middle at full size, and then scaled.
+        body.shader = RadialGradient(-r * .22f, -r * .3f, r * 1.05f, intArrayOf(0xFFFBFFE6.toInt(), 0xFFE6FF7E.toInt(), Skin.VOLT, 0xFF7FA31A.toInt(), 0xFF1F2B06.toInt()), floatArrayOf(0f, .22f, .5f, .8f, 1f), Shader.TileMode.CLAMP)
+        glow.shader = RadialGradient(0f, 0f, r, intArrayOf(0x8CD3F84B.toInt(), 0x38D3F84B, 0x00D3F84B), floatArrayOf(.45f, .72f, 1f), Shader.TileMode.CLAMP)
+        lobe.shader = RadialGradient(0f, 0f, r * .5f, intArrayOf(0xB3FFFFFF.toInt(), 0x4DF4FFC4, 0x00F4FFC4), floatArrayOf(0f, .45f, 1f), Shader.TileMode.CLAMP)
+        shine.shader = LinearGradient(0f, -r * .62f, 0f, -r * .1f, 0xA6FFFFFF.toInt(), 0x00FFFFFF, Shader.TileMode.CLAMP)
+        arc.shader = android.graphics.SweepGradient(0f, 0f, intArrayOf(0x00FFFFFF, 0x59F2FFBE, 0xFFFFFFFF.toInt(), 0x00FFFFFF), floatArrayOf(0f, .3f, .62f, .64f))
+        arc.strokeWidth = r * .07f
+        inside.rewind(); inside.addCircle(0f, 0f, r * CORE, android.graphics.Path.Direction.CW)
     }
 
+    /** What is shown runs after what is so, each at its own pace, so that nothing ever jumps. */
+    private class Spring(var at: Float, private val stiff: Float, private val damp: Float) {
+        var speed = 0f
+        fun to(goal: Float, dt: Float): Float { speed += ((goal - at) * stiff - speed * damp) * dt; at += speed * dt; return at }
+        fun rests(goal: Float) = abs(goal - at) < .004f && abs(speed) < .02f
+    }
+    private val awake = Spring(0f, 180f, 22f)
+    private val voice = Spring(0f, 420f, 26f)
+    private val works = Spring(0f, 140f, 22f)
+    private val press = Spring(1f, 520f, 24f)
+    private var pressed = false
+    private var phase = 0f
+    private var drawnAt = 0L
+
     override fun onDraw(c: Canvas) {
-        val t = android.os.SystemClock.uptimeMillis() / 1000f
-        smooth += (level - smooth) * .25f
-        val pulse = when (mood) { Mood.IDLE -> 0f; Mood.LISTENING -> smooth; Mood.WORKING -> .35f + .35f * sin(t * 5f); Mood.SPEAKING -> .3f + .3f * abs(sin(t * 7f)) }
+        val now = android.os.SystemClock.uptimeMillis()
+        val dt = ((now - drawnAt) / 1000f).coerceIn(.004f, .032f); drawnAt = now
+        val on = if (mood == Mood.IDLE) 0f else 1f
+        val loud = if (mood == Mood.LISTENING || mood == Mood.SPEAKING) level.coerceIn(0f, 1f) else 0f
+        val busy = if (mood == Mood.WORKING) 1f else 0f
+        val finger = if (pressed) .88f else 1f
+        val a = awake.to(on, dt).coerceIn(0f, 1.2f); val v = voice.to(loud, dt).coerceIn(0f, 1.2f); val w = works.to(busy, dt).coerceIn(0f, 1f)
+        phase += dt * (1.1f + 2.6f * w + 3.2f * v)
         val r = minOf(width, height) / 2f
-        c.drawCircle(width / 2f, height / 2f, r * (.62f + .08f * pulse), paint)
-        if (mood != Mood.IDLE) {
-            halo.color = Color.argb((110 + 130 * pulse).toInt().coerceIn(0, 255), 211, 248, 75)
-            c.drawCircle(width / 2f, height / 2f, r * (.74f + .2f * pulse), halo)
-            postInvalidateOnAnimation()
+        c.save(); c.translate(width / 2f, height / 2f)
+        // At rest it is small and a little see-through, and leaves the app to itself.
+        val size = press.to(finger, dt) * (RESTS + (1 - RESTS) * a)
+        c.scale(size, size)
+        val clear = (255 * (.72f + .28f * a)).toInt().coerceIn(0, 255)
+        glow.alpha = (255 * a.coerceAtMost(1f) * (.35f + .65f * v + .25f * w)).toInt().coerceIn(0, 255)
+        c.save(); (.86f + .16f * v).let { c.scale(it, it) }; c.drawCircle(0f, 0f, r, glow); c.restore()
+        val swell = 1 + .1f * v
+        c.save(); c.scale(swell, swell)
+        body.alpha = clear; c.drawCircle(0f, 0f, r * CORE, body)
+        if (a > .02f) {
+            c.clipPath(inside)
+            lobe.alpha = (200 * a.coerceAtMost(1f)).toInt().coerceIn(0, 255)
+            // Three lights drifting in the glass, further apart the louder it is.
+            for (i in 0..2) {
+                val turn = phase * (1f + .27f * i) + i * 2.1f; val far = r * (.16f + .26f * v + .1f * w)
+                c.save(); c.translate(far * kotlin.math.cos(turn), far * sin(turn * 1.18f)); c.drawCircle(0f, 0f, r * .5f, lobe); c.restore()
+            }
         }
+        shine.alpha = clear; c.drawOval(-r * .36f, -r * .6f, r * .36f, -r * .14f, shine)
+        c.restore()
+        if (w > .02f) {
+            arc.alpha = (255 * w).toInt(); c.rotate(phase * 95f % 360f)
+            c.drawCircle(0f, 0f, r * .8f, arc)
+        }
+        c.restore()
+        if (mood != Mood.IDLE || !awake.rests(on) || !voice.rests(loud) || !works.rests(busy) || !press.rests(finger)) postInvalidateOnAnimation()
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; postDelayed(hold, 550) }
+            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; dragging = false; pressed = true; invalidate(); postDelayed(hold, 550) }
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.rawX - downX; val dy = e.rawY - downY
                 if (!dragging && (abs(dx) > slop || abs(dy) > slop)) { dragging = true; removeCallbacks(hold) }
                 if (dragging) { onDrag(dx, dy, false); downX = e.rawX; downY = e.rawY }
             }
-            MotionEvent.ACTION_UP -> { removeCallbacks(hold); if (dragging) onDrag(0f, 0f, true) else performClick() }
-            MotionEvent.ACTION_CANCEL -> { removeCallbacks(hold); onDrag(0f, 0f, true) }
+            MotionEvent.ACTION_UP -> { pressed = false; invalidate(); removeCallbacks(hold); if (dragging) onDrag(0f, 0f, true) else performClick() }
+            MotionEvent.ACTION_CANCEL -> { pressed = false; invalidate(); removeCallbacks(hold); onDrag(0f, 0f, true) }
         }
         return true
     }
 
     override fun performClick(): Boolean { super.performClick(); onTap(); return true }
     override fun performLongClick(): Boolean { onHold(); return true }
+
+    private companion object { const val CORE = .66f; const val RESTS = .78f }
 }
 
 /** Dims everything except the one thing to press. Never intercepts touches. */
